@@ -74,7 +74,7 @@ const RULES: Record<string, ModeRules> = {
 		],
 	},
 	turbo: {
-		title: 'Turbo',
+		title: 'Lightning',
 		intro: 'One round, many predictions, ranked by confidence. Longest correct streak wins.',
 		sections: [
 			{

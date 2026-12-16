@@ -93,7 +93,7 @@ export function TurboStandings({
 	if (!round) {
 		return (
 			<div className="rounded-xl border border-border bg-card p-6 text-center text-muted-foreground">
-				No turbo rounds yet.
+				No Lightning rounds yet.
 			</div>
 		)
 	}

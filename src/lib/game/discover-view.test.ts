@@ -47,7 +47,7 @@ describe('buildDiscoverView', () => {
 
 		expect(view.openToJoin[0]).toMatchObject({
 			name: 'The Office Cup',
-			modeLabel: 'Turbo',
+			modeLabel: 'Lightning',
 			competition: 'Premier League 2026/27',
 			playersLabel: '4 of 12 players',
 			entryLabel: '£5.00',

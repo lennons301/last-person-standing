@@ -44,6 +44,6 @@ describe('share/shared', () => {
 	it('modeLabel capitalises correctly', () => {
 		expect(modeLabel('classic')).toBe('Classic')
 		expect(modeLabel('cup')).toBe('Cup')
-		expect(modeLabel('turbo')).toBe('Turbo')
+		expect(modeLabel('turbo')).toBe('Lightning')
 	})
 })

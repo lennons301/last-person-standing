@@ -4,6 +4,7 @@ import { Share2 } from 'lucide-react'
 import { useState } from 'react'
 import { GameRulesDialog } from '@/components/game/game-rules-dialog'
 import { Button } from '@/components/ui/button'
+import { gameModeLabel } from '@/lib/game/mode-label'
 
 interface GameIdentityBarProps {
 	name: string
@@ -47,9 +48,9 @@ export function GameIdentityBar({
 						type="button"
 						onClick={() => setRulesOpen(true)}
 						aria-label={`How ${mode} mode works`}
-						className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 font-medium text-foreground capitalize hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+						className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
 					>
-						{mode}
+						{gameModeLabel(mode)}
 						<span aria-hidden className="text-muted-foreground normal-case">
 							· rules
 						</span>

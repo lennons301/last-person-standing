@@ -1,4 +1,5 @@
 import type { ReactElement } from 'react'
+import { gameModeLabel } from '@/lib/game/mode-label'
 
 export function Header({
 	gameName,
@@ -187,5 +188,5 @@ export function PageFrame({
 }
 
 export function modeLabel(mode: 'classic' | 'cup' | 'turbo'): string {
-	return mode[0].toUpperCase() + mode.slice(1)
+	return gameModeLabel(mode)
 }

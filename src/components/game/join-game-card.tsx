@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { gameModeLabel } from '@/lib/game/mode-label'
 import { PayLinkButton } from './pay-link-button'
 
 interface JoinGameCardProps {
@@ -69,7 +70,7 @@ export function JoinGameCard({
 			<div className="space-y-1.5 text-sm mb-5">
 				<div>
 					<span className="text-muted-foreground">Mode:</span>{' '}
-					<span className="capitalize font-medium">{mode}</span>
+					<span className="font-medium">{gameModeLabel(mode)}</span>
 				</div>
 				<div>
 					<span className="text-muted-foreground">Competition:</span>{' '}
