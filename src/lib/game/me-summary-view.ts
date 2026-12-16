@@ -71,6 +71,63 @@ export interface SummaryGameRow {
 	 * rather than pooling with every other unfamilied competition.
 	 */
 	competitionFamilyKey: string | null
+	/**
+	 * Where this game sits in a Lightning rollover chain (#283) — **absent for a
+	 * game in no chain**, which is every game but a turbo follow-up. Optional
+	 * because that absence is a fact about the game rather than a missing field: a
+	 * game that stands on its own entries has no chain to be a leg of.
+	 *
+	 * Resolved by the query walking `game.rolled_over_from_game_id` back rather
+	 * than by this module, because a player who sat a leg out holds no row of
+	 * their own to walk through.
+	 */
+	rolloverChain?: {
+		/** The chain's first game — the grouping key a contest is collapsed on. */
+		rootGameId: string
+		/** Which leg this is. The chain's first game is leg 1. */
+		leg: number
+	}
+}
+
+/**
+ * One contest: a rollover chain's legs, oldest first, as *this player* played
+ * it. A game in no chain is a one-leg contest, which is what lets every count
+ * below ask the same question of every game.
+ */
+export interface SummaryContest {
+	/**
+	 * The last leg the player held a place in — the one that carries the outcome,
+	 * since a rolled-over leg completes with nobody crowned, and the game page a
+	 * money row should open on.
+	 */
+	latest: SummaryGameRow
+	/** Every leg of the chain the player was in. Just `latest` for most games. */
+	legs: SummaryGameRow[]
+}
+
+/**
+ * The games in scope, grouped into contests.
+ *
+ * A player who skipped a leg and rejoined later still has one contest: the
+ * grouping is on the chain's root, which the query resolves off the games
+ * themselves, so a gap in the player's own rows doesn't split their chain in
+ * two. Legs are ordered by their leg number, so `latest` is the newest leg they
+ * were in whatever order the rows arrived.
+ */
+export function collapseRolloverChains(games: SummaryGameRow[]): SummaryContest[] {
+	const byRoot = new Map<string, SummaryGameRow[]>()
+	for (const g of games) {
+		// A game in no chain groups under itself, which is what makes every game a
+		// contest and keeps the counts below unconditional.
+		const key = g.rolloverChain?.rootGameId ?? g.gameId
+		const legs = byRoot.get(key) ?? []
+		legs.push(g)
+		byRoot.set(key, legs)
+	}
+	return [...byRoot.values()].map((rows) => {
+		const legs = [...rows].sort((a, b) => (a.rolloverChain?.leg ?? 1) - (b.rolloverChain?.leg ?? 1))
+		return { latest: legs[legs.length - 1], legs }
+	})
 }
 
 /** One pick the player made, in whichever game and round. */
@@ -130,7 +187,12 @@ export interface SummaryStreakPickRow {
 export interface SummaryPaymentRow {
 	gameId: string
 	amount: string
-	status: 'pending' | 'claimed' | 'paid' | 'refunded'
+	/**
+	 * `payment.status`. `waived` is the Lightning rollover's free entry (#283) —
+	 * money in nobody's pocket and nobody's pot, so it is never a stake: see
+	 * {@link isStaked}.
+	 */
+	status: 'pending' | 'claimed' | 'paid' | 'refunded' | 'waived'
 }
 
 /**
@@ -960,17 +1022,29 @@ function pounds(total: number): string {
  * `calculatePot` counts, so a player's profit and loss reconciles with the pot
  * figure their game page shows. That leaves out what they still owe (pending)
  * and, deliberately, what a game gave back (refunded).
+ *
+ * A `waived` row is out for a different reason: it is a free entry the Lightning
+ * rollover handed the players who tied for the longest streak, so it is money
+ * *in* rather than a deposit (#283). Counting it would put a loss on a player
+ * who was given the entry — and the same row is out of `calculatePot` too, so
+ * leaving it out here is what keeps the two reconciled.
  */
 function isStaked(row: SummaryPaymentRow): boolean {
 	return row.status === 'paid' || row.status === 'claimed'
 }
 
+/**
+ * One row per contest, not per game row: a rollover chain cost the player every
+ * leg they paid into and paid them whatever the last leg paid, so it is one line
+ * with the stake summed across its legs (#283). For every other game the contest
+ * is the game, which is the breakdown this always was.
+ */
 function buildMoney(
-	games: SummaryGameRow[],
+	contests: SummaryContest[],
 	payments: SummaryPaymentRow[],
 	payouts: SummaryPayoutRow[],
 ): MoneySummary {
-	const inScope = new Set(games.map((g) => g.gameId))
+	const inScope = new Set(contests.flatMap((c) => c.legs.map((g) => g.gameId)))
 	const staked = payments.filter((row) => inScope.has(row.gameId) && isStaked(row))
 	// Every payout row counts, its `status` read nowhere: see `SummaryPayoutRow`.
 	const won = payouts.filter((row) => inScope.has(row.gameId))
@@ -979,20 +1053,25 @@ function buildMoney(
 	// noughts would read as a game that cost nothing and lost. It stays in games
 	// played, where it belongs, and is counted here so the section can say how
 	// many games its list leaves out.
-	const withMoney = games.filter(
-		(g) =>
-			payments.some((row) => row.gameId === g.gameId) ||
-			payouts.some((row) => row.gameId === g.gameId),
+	const withMoney = contests.filter((c) =>
+		c.legs.some(
+			(g) =>
+				payments.some((row) => row.gameId === g.gameId) ||
+				payouts.some((row) => row.gameId === g.gameId),
+		),
 	)
 
-	const perGame = withMoney.map((g) => {
-		const gameStake = total(staked.filter((row) => row.gameId === g.gameId))
-		const gameWon = total(won.filter((row) => row.gameId === g.gameId))
+	const perGame = withMoney.map((c) => {
+		const legIds = new Set(c.legs.map((g) => g.gameId))
+		const gameStake = total(staked.filter((row) => legIds.has(row.gameId)))
+		const gameWon = total(won.filter((row) => legIds.has(row.gameId)))
 		return {
-			gameId: g.gameId,
-			name: g.gameName,
-			competitionName: g.competitionName,
-			gameMode: g.gameMode,
+			// The last leg: the game page that shows the accumulated pot and, if the
+			// chain resolved, who took it.
+			gameId: c.latest.gameId,
+			name: c.latest.gameName,
+			competitionName: c.latest.competitionName,
+			gameMode: c.latest.gameMode,
 			stake: pounds(gameStake),
 			winnings: pounds(gameWon),
 			net: pounds(gameWon - gameStake),
@@ -1003,7 +1082,7 @@ function buildMoney(
 		stake: pounds(total(staked)),
 		winnings: pounds(total(won)),
 		net: pounds(total(won) - total(staked)),
-		freeGames: games.length - withMoney.length,
+		freeGames: contests.length - withMoney.length,
 		// Biggest loss first: the figure the section exists to disclose leads, and a
 		// win reads as the exception it is at the bottom. Name settles a tie, so the
 		// order never follows the order rows arrived in.
@@ -1015,13 +1094,26 @@ function total(rows: { amount: string }[]): number {
 	return rows.reduce((sum, row) => sum + pence(row.amount), 0)
 }
 
+/**
+ * One mode's section.
+ *
+ * `contests` is what the *record* counts — a rollover chain is one game played
+ * and one game won or lost — while `legs` is every game row of the mode, which
+ * is what the figures below the record are counted in: a streak belongs to a
+ * single gameweek, so a chain of three legs holds three of them, and averaging
+ * over the legs is what "how long a streak do I make" asks. Classic has neither
+ * distinction: it never rolls over, so its legs and its contests are the same
+ * rows.
+ */
 function buildModeSection(
 	mode: SummaryGameMode,
+	contests: SummaryContest[],
 	games: SummaryGameRow[],
 	picks: SummaryPickRow[],
 	streakPicks: SummaryStreakPickRow[],
 ): ModeSection {
-	const played = games.filter((g) => g.gameMode === mode)
+	const legs = games.filter((g) => g.gameMode === mode)
+	const played = contests.filter((c) => c.latest.gameMode === mode).map((c) => c.latest)
 	if (played.length === 0) return { mode, kind: 'unplayed' }
 	const gamesWon = played.filter((g) => g.playerStatus === 'winner').length
 	const record: ModeRecord = {
@@ -1035,15 +1127,15 @@ function buildModeSection(
 			mode,
 			kind: 'played',
 			...record,
-			depth: buildClassicDepth(played, picks),
-			roundOne: buildClassicRoundOne(played, picks),
+			depth: buildClassicDepth(legs, picks),
+			roundOne: buildClassicRoundOne(legs, picks),
 		}
 	}
 	return {
 		mode,
 		kind: 'played',
 		...record,
-		streak: buildStreakStats(played, streakPicks, mode),
+		streak: buildStreakStats(legs, streakPicks, mode),
 	}
 }
 
@@ -1052,7 +1144,12 @@ export function buildMeSummaryView(input: BuildMeSummaryInput): MeSummaryView {
 	const games = season === null ? input.games : input.games.filter((g) => g.season === season)
 	if (games.length === 0) return { kind: 'empty', filters: input.filters }
 
-	const gamesWon = games.filter((g) => g.playerStatus === 'winner').length
+	// Games played is counted in *contests*: a rollover chain is one game, played
+	// out over several gameweeks, and won by whoever takes the accumulated pot at
+	// the end of it (#283). Every other figure on the page is still counted on the
+	// rows themselves — a pick is a pick whichever leg it was made in.
+	const contests = collapseRolloverChains(games)
+	const gamesWon = contests.filter((c) => c.latest.playerStatus === 'winner').length
 
 	const modeOf = new Map(games.map((g) => [g.gameId, g.gameMode]))
 
@@ -1068,9 +1165,9 @@ export function buildMeSummaryView(input: BuildMeSummaryInput): MeSummaryView {
 		kind: 'summary',
 		filters: input.filters,
 		headline: {
-			gamesPlayed: games.length,
+			gamesPlayed: contests.length,
 			gamesWon,
-			winRate: gamesWon / games.length,
+			winRate: gamesWon / contests.length,
 			pickAccuracy: {
 				successful,
 				settled: settledPicks.length,
@@ -1080,7 +1177,9 @@ export function buildMeSummaryView(input: BuildMeSummaryInput): MeSummaryView {
 			mostPickedTeam: findMostPickedTeam(countedPicks),
 		},
 		teamRecords: buildTeamRecords(games, countedPicks, input.filters.teamSeasons ?? {}),
-		money: buildMoney(games, input.payments ?? [], input.payouts ?? []),
-		modes: SUMMARY_MODES.map((mode) => buildModeSection(mode, games, scopedPicks, streakPicks)),
+		money: buildMoney(contests, input.payments ?? [], input.payouts ?? []),
+		modes: SUMMARY_MODES.map((mode) =>
+			buildModeSection(mode, contests, games, scopedPicks, streakPicks),
+		),
 	}
 }

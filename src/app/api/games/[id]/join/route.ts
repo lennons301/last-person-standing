@@ -4,6 +4,7 @@ import { requireSession } from '@/lib/auth-helpers'
 import { db } from '@/lib/db'
 import { evaluateJoinability, JOIN_BLOCKED_COPY } from '@/lib/game/joinability'
 import { resolveModeConfig } from '@/lib/game/mode-config'
+import { loadJoinEntryFee } from '@/lib/game/rollover'
 import { game, gamePlayer } from '@/lib/schema/game'
 import { payment } from '@/lib/schema/payment'
 
@@ -58,12 +59,17 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
 		})
 		.returning()
 
-	// Create payment record if entry fee is set
+	// Create payment record if entry fee is set. What it costs is
+	// `resolveJoinEntryFee`: this game's own fee for anybody who already has a row
+	// somewhere in the rollover chain, and the catch-up fee (the original × the
+	// chain's length) for a new joiner buying into an already-accumulated pot
+	// (#283). A game in no chain is a one-element chain, which is the fee the
+	// route always charged.
 	if (gameData.entryFee) {
 		await db.insert(payment).values({
 			gameId: id,
 			userId: session.user.id,
-			amount: gameData.entryFee,
+			amount: (await loadJoinEntryFee(db, gameData, session.user.id)) ?? gameData.entryFee,
 		})
 	}
 

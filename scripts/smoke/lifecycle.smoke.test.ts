@@ -32,6 +32,7 @@ import { getLivePayload } from '@/lib/game/read/live'
 import { getClassicPickData, getTurboPickData } from '@/lib/game/read/pick-surfaces'
 import { getProgressGridData, getTurboStandingsData } from '@/lib/game/read/standings'
 import { reconcileAllActiveGames, reconcileGameState } from '@/lib/game/reconcile'
+import { loadGameRolloverView } from '@/lib/game/rollover'
 import { settleFixture } from '@/lib/game/settle'
 import {
 	competition,
@@ -1195,6 +1196,184 @@ describe('lifecycle: turbo-PL', () => {
 		expect(payouts.length).toBe(0)
 		const payments = await db.query.payment.findMany({ where: eq(payment.gameId, gameId) })
 		expect(payments.every((p) => p.status === 'refunded')).toBe(true)
+	})
+})
+
+/* ────────────────────────────────────────────────────────────────────── */
+/* turbo rollover (#283)                                                   */
+/* ────────────────────────────────────────────────────────────────────── */
+
+describe('lifecycle: turbo rollover', () => {
+	/**
+	 * A one-pick Lightning game with the rollover setting on, two players level by
+	 * construction, and a next gameweek to carry the pot into.
+	 *
+	 * `nextRound: false` is the end-of-season case: no gameweek to roll into, so
+	 * the game must settle exactly as it did before #283.
+	 */
+	type RolloverContext = {
+		gameId: string
+		gp1: string
+		gp2: string
+		fx: string
+		r1: string
+		r2: string | null
+		teams: { a: string; b: string }
+	}
+
+	async function rolloverGame(opts: { nextRound: boolean }): Promise<RolloverContext> {
+		const compId = await makeCompetition({ type: 'league', dataSource: 'fpl' })
+		const a = await makeTeam({ name: 'A', shortName: 'A' })
+		const b = await makeTeam({ name: 'B', shortName: 'B' })
+		const r1 = await makeRound(compId, { number: 1, status: 'open' })
+		const fx = await makeFixture({ roundId: r1, homeTeamId: a, awayTeamId: b })
+		// The follow-up gameweek has to be playable: fixtures published and its own
+		// deadline still to come.
+		const r2 = opts.nextRound
+			? await makeRound(compId, {
+					number: 2,
+					status: 'upcoming',
+					deadline: new Date(Date.now() + 7 * 24 * 60 * 60_000),
+				})
+			: null
+		if (r2) await makeFixture({ roundId: r2, homeTeamId: b, awayTeamId: a })
+
+		const gameId = await makeGame({
+			name: 'Friday Lightning',
+			competitionId: compId,
+			gameMode: 'turbo',
+			currentRoundId: r1,
+			startingRoundId: r1,
+			entryFee: '10.00',
+			modeConfig: { numberOfPicks: 1, rollover: true },
+		})
+		const gp1 = await makePlayer({ gameId, userId: 'u1' })
+		const gp2 = await makePlayer({ gameId, userId: 'u2' })
+		await makePayment({ gameId, userId: 'u1' })
+		await makePayment({ gameId, userId: 'u2' })
+		return { gameId, gp1, gp2, fx, r1, r2, teams: { a, b } }
+	}
+
+	/** Both players back the home side at rank 1 — same streak, same goals. */
+	async function pickHomeWinEach(ctx: RolloverContext) {
+		for (const gamePlayerId of [ctx.gp1, ctx.gp2]) {
+			await makePick({
+				gameId: ctx.gameId,
+				gamePlayerId,
+				roundId: ctx.r1,
+				teamId: ctx.teams.a,
+				fixtureId: ctx.fx,
+				confidenceRank: 1,
+				predictedResult: 'home_win',
+			})
+		}
+	}
+
+	/** The follow-up game a rollover created, or null if it created none. */
+	async function followUpOf(parentGameId: string) {
+		return (
+			(await db.query.game.findFirst({ where: eq(game.rolledOverFromGameId, parentGameId) })) ??
+			null
+		)
+	}
+
+	it('carries a tied pot into an automatically created follow-up game', async () => {
+		const ctx = await rolloverGame({ nextRound: true })
+		await pickHomeWinEach(ctx)
+
+		await finishFixture(ctx.fx, 1, 0)
+		await settleFixture(ctx.fx)
+
+		// The tied game completes with nobody crowned and nothing paid or refunded.
+		const parent = await db.query.game.findFirst({ where: eq(game.id, ctx.gameId) })
+		expect(parent?.status).toBe('completed')
+		const parentPlayers = await db.query.gamePlayer.findMany({
+			where: eq(gamePlayer.gameId, ctx.gameId),
+		})
+		expect(parentPlayers.some((p) => p.status === 'winner')).toBe(false)
+		expect((await db.query.payout.findMany({ where: eq(payout.gameId, ctx.gameId) })).length).toBe(
+			0,
+		)
+		const parentPayments = await db.query.payment.findMany({
+			where: eq(payment.gameId, ctx.gameId),
+		})
+		expect(parentPayments.every((p) => p.status === 'paid')).toBe(true)
+
+		// The follow-up game: next gameweek, settings inherited, rollover still on.
+		const followUp = await followUpOf(ctx.gameId)
+		if (!followUp || !parent) throw new Error('expected a follow-up game')
+		expect(followUp.gameMode).toBe('turbo')
+		expect(followUp.status).toBe('active')
+		expect(followUp.currentRoundId).toBe(ctx.r2)
+		expect(followUp.startingRoundId).toBe(ctx.r2)
+		expect(followUp.competitionId).toBe(parent.competitionId)
+		expect(followUp.visibility).toBe(parent.visibility)
+		expect(followUp.entryFee).toBe('10.00')
+		expect(followUp.modeConfig).toMatchObject({ numberOfPicks: 1, rollover: true })
+
+		// Both tied players are in it, each with a free (waived) entry.
+		const followUpPlayers = await db.query.gamePlayer.findMany({
+			where: eq(gamePlayer.gameId, followUp.id),
+		})
+		expect(followUpPlayers.map((p) => p.userId).sort()).toEqual(['u1', 'u2'])
+		const followUpPayments = await db.query.payment.findMany({
+			where: eq(payment.gameId, followUp.id),
+		})
+		expect(followUpPayments.length).toBe(2)
+		expect(followUpPayments.every((p) => p.status === 'waived')).toBe(true)
+
+		// The pot the eventual winner plays for is both legs' paid entries; the
+		// waived rows add nothing to it.
+		const view = await loadGameRolloverView(db, followUp)
+		expect(view).toMatchObject({ leg: 2, accumulatedPot: '20.00' })
+		expect(view?.carriedFrom?.gameId).toBe(ctx.gameId)
+		// And the tied leg points forward at it.
+		const parentView = await loadGameRolloverView(db, parent)
+		expect(parentView?.carriedInto?.gameId).toBe(followUp.id)
+	})
+
+	it('rolls a total wipeout forward with no free entries', async () => {
+		const ctx = await rolloverGame({ nextRound: true })
+		await pickHomeWinEach(ctx)
+
+		// Away win: every pick in the game is wrong.
+		await finishFixture(ctx.fx, 0, 2)
+		await settleFixture(ctx.fx)
+
+		const followUp = await followUpOf(ctx.gameId)
+		if (!followUp) throw new Error('expected a follow-up game')
+		// Nobody tied for best, so nobody has earned an entry — and the stakes stay
+		// staked rather than being refunded as an unrolled wipeout's would be.
+		expect(
+			(await db.query.gamePlayer.findMany({ where: eq(gamePlayer.gameId, followUp.id) })).length,
+		).toBe(0)
+		expect(
+			(await db.query.payment.findMany({ where: eq(payment.gameId, followUp.id) })).length,
+		).toBe(0)
+		const parentPayments = await db.query.payment.findMany({
+			where: eq(payment.gameId, ctx.gameId),
+		})
+		expect(parentPayments.every((p) => p.status === 'paid')).toBe(true)
+	})
+
+	it('splits the pot as before when the season has no gameweek left', async () => {
+		const ctx = await rolloverGame({ nextRound: false })
+		await pickHomeWinEach(ctx)
+
+		await finishFixture(ctx.fx, 1, 0)
+		await settleFixture(ctx.fx)
+
+		// Rollover is "when possible": with nowhere to carry it, the goals tiebreak
+		// and the split do exactly what they did before #283.
+		expect(
+			(await db.query.game.findMany({ where: eq(game.rolledOverFromGameId, ctx.gameId) })).length,
+		).toBe(0)
+		const players = await db.query.gamePlayer.findMany({
+			where: eq(gamePlayer.gameId, ctx.gameId),
+		})
+		expect(players.filter((p) => p.status === 'winner').length).toBe(2)
+		const payouts = await db.query.payout.findMany({ where: eq(payout.gameId, ctx.gameId) })
+		expect(payouts.map((p) => p.amount).sort()).toEqual(['10.00', '10.00'])
 	})
 })
 

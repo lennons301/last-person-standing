@@ -3,6 +3,7 @@ import { db } from '@/lib/db'
 import { activeField, canAdminReinstate, isAdminRemoved } from '@/lib/game/elimination'
 import { type ModeConfig, resolveModeConfig } from '@/lib/game/mode-config'
 import { isRebuyEligible } from '@/lib/game/rebuy'
+import { type GameRolloverView, loadGameRolloverView } from '@/lib/game/rollover'
 import { resolveRoundAfterStarting, resolveStartingRound } from '@/lib/game/starting-round'
 import { calculatePot, expectedEntryCount, type PotBreakdown } from '@/lib/game-logic/prizes'
 import type { PaymentProvider } from '@/lib/payments/payment-link'
@@ -52,7 +53,12 @@ export interface AdminPaymentRow {
 	userId: string
 	userName: string
 	amount: string
-	status: 'pending' | 'claimed' | 'paid' | 'refunded' | 'unpaid'
+	/**
+	 * `payment.status`, plus `'unpaid'` for the synthetic rows above. `waived` is
+	 * the Lightning rollover's free entry (#283) — a settled row the panel offers
+	 * no money action on, since there is no money to take or give back.
+	 */
+	status: 'pending' | 'claimed' | 'paid' | 'refunded' | 'waived' | 'unpaid'
 	isRebuy: boolean
 	isRebuyEligible: boolean
 	/**
@@ -108,7 +114,11 @@ export interface GameDetail {
 	creatorPaymentHandle: string | null
 	myPayment: {
 		id: string
-		status: 'pending' | 'claimed' | 'paid' | 'refunded'
+		/**
+		 * `payment.status`. `waived` is a free entry the player owes nothing on, so
+		 * the page must not put a settle-up notice on it (#283).
+		 */
+		status: 'pending' | 'claimed' | 'paid' | 'refunded' | 'waived'
 		amount: string
 	} | null
 	/** Only set for the creator — the payments panel is theirs. */
@@ -128,6 +138,13 @@ export interface GameDetail {
 	defaultShareVariant: 'standings' | 'live' | 'winner'
 	liveShareAvailable: boolean
 	winnerShareAvailable: boolean
+	/**
+	 * Where this game sits in a Lightning rollover chain: the leg it is, the games
+	 * either side of it and the pot they have accumulated between them (#283).
+	 * Null for every game in no chain, which is every game but a turbo one that
+	 * tied or followed one that did.
+	 */
+	rollover: GameRolloverView | null
 }
 
 export async function getGameDetail(gameId: string, userId: string): Promise<GameDetail | null> {
@@ -282,7 +299,7 @@ export async function getGameDetail(gameId: string, userId: string): Promise<Gam
 	const myPayment = myPaymentRows[0]
 		? {
 				id: myPaymentRows[0].id,
-				status: myPaymentRows[0].status as 'pending' | 'claimed' | 'paid' | 'refunded',
+				status: myPaymentRows[0].status as 'pending' | 'claimed' | 'paid' | 'refunded' | 'waived',
 				amount: myPaymentRows[0].amount,
 			}
 		: null
@@ -296,7 +313,7 @@ export async function getGameDetail(gameId: string, userId: string): Promise<Gam
 			userId: uid,
 			userName: userNames.get(uid) ?? 'Player',
 			amount: row.amount,
-			status: row.status as 'pending' | 'claimed' | 'paid' | 'refunded',
+			status: row.status as 'pending' | 'claimed' | 'paid' | 'refunded' | 'waived',
 			isRebuy: idx > 0,
 			isRebuyEligible: idx === 0 ? (eligibilityByUser.get(uid) ?? false) : false,
 			canReinstate: idx === 0 ? (reinstatableByUser.get(uid) ?? false) : false,
@@ -427,6 +444,7 @@ export async function getGameDetail(gameId: string, userId: string): Promise<Gam
 		defaultShareVariant,
 		liveShareAvailable,
 		winnerShareAvailable,
+		rollover: await loadGameRolloverView(db, gameData),
 	}
 }
 

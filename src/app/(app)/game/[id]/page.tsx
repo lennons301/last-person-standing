@@ -521,6 +521,7 @@ export default async function GameDetailPage({
 				adminPayments: game.adminPayments,
 				myCurrentRoundPick: game.myCurrentRoundPick,
 				currentRound: headerRoundInfo,
+				rollover: game.rollover,
 				defaultShareVariant: game.defaultShareVariant,
 				liveShareAvailable: game.liveShareAvailable,
 				winnerShareAvailable: game.winnerShareAvailable,

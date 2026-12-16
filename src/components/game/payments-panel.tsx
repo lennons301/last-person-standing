@@ -454,6 +454,12 @@ function rowSubtitle(p: AdminPayment): string {
 	if (p.status === 'refunded') {
 		return 'Refunded'
 	}
+	// The Lightning rollover's free entry (#283). Says what it is rather than
+	// falling through to "Not yet paid", which would read as money the admin is
+	// still owed on an entry nobody is ever going to pay.
+	if (p.status === 'waived') {
+		return 'Free entry — tied the last leg'
+	}
 	return 'Not yet paid'
 }
 

@@ -7,6 +7,7 @@ import {
 	type SummaryFilters,
 } from '@/lib/game/me-summary-view'
 import { resolveModeConfig } from '@/lib/game/mode-config'
+import { loadRolloverChainIds } from '@/lib/game/rollover'
 import { competition, round, team } from '@/lib/schema/competition'
 import { game, gamePlayer, pick } from '@/lib/schema/game'
 import { payment, payout } from '@/lib/schema/payment'
@@ -43,6 +44,9 @@ export async function getMeSummary(
 			eliminatedRoundId: gamePlayer.eliminatedRoundId,
 			modeConfig: game.modeConfig,
 			competitionFamilyKey: competition.familyKey,
+			// The one link a Lightning rollover leaves. Null for every game that
+			// started on its own entries, which is the walk below's own fast path.
+			rolledOverFromGameId: game.rolledOverFromGameId,
 			// The round each game was played *from* — its round one. Read straight off
 			// `game.starting_round_id`, which creation writes and #203 backfilled, so
 			// it holds even for a game nobody has picked in yet. `current_round_id`
@@ -55,19 +59,34 @@ export async function getMeSummary(
 		.leftJoin(round, eq(game.startingRoundId, round.id))
 		.where(and(eq(gamePlayer.userId, userId), inArray(game.status, ['active', 'completed'])))
 
+	// Which contest each game belongs to: the chain's first game, and which leg of
+	// it this one is. Resolved here rather than in the builder because a player who
+	// sat a leg out holds no row for it, so the links can only be walked against
+	// the `game` table itself. One walk per linked game, and none at all for a game
+	// that was never rolled into — which is every game but a Lightning follow-up.
+	const chains = new Map<string, { rootGameId: string; leg: number }>()
+	for (const row of gameRows) {
+		if (row.rolledOverFromGameId === null) continue
+		const chain = await loadRolloverChainIds(db, row.gameId)
+		chains.set(row.gameId, { rootGameId: chain[0], leg: chain.length })
+	}
+
 	// The `where` above already narrows the status; the map is what tells the
 	// type system so, since `game.status` carries setup/open too.
-	const games: BuildMeSummaryInput['games'] = gameRows.map(({ modeConfig, ...row }) => {
-		// Same reading as `isRebuyEligible`, because it is the same resolver:
-		// anything short of an explicit true on a classic game is a game with no
-		// way back in.
-		const resolved = resolveModeConfig({ gameMode: row.gameMode, modeConfig })
-		return {
-			...row,
-			gameStatus: row.gameStatus === 'completed' ? 'completed' : 'active',
-			allowRebuys: resolved.mode === 'classic' && resolved.allowRebuys,
-		}
-	})
+	const games: BuildMeSummaryInput['games'] = gameRows.map(
+		({ modeConfig, rolledOverFromGameId: _link, ...row }) => {
+			// Same reading as `isRebuyEligible`, because it is the same resolver:
+			// anything short of an explicit true on a classic game is a game with no
+			// way back in.
+			const resolved = resolveModeConfig({ gameMode: row.gameMode, modeConfig })
+			return {
+				...row,
+				gameStatus: row.gameStatus === 'completed' ? 'completed' : 'active',
+				allowRebuys: resolved.mode === 'classic' && resolved.allowRebuys,
+				...(chains.has(row.gameId) ? { rolloverChain: chains.get(row.gameId) } : {}),
+			}
+		},
+	)
 
 	// Picks come back for every game the player has ever been in; the builder
 	// keeps the ones whose game is in scope, so the season filter is applied in

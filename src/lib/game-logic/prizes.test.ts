@@ -37,6 +37,22 @@ describe('expectedEntryCount', () => {
 			),
 		).toBe(1)
 	})
+	it('counts a waived entry as owing nothing — not as an unpaid one', () => {
+		// The Lightning rollover's free entry (#283): a player in the field whose
+		// entry nobody is ever going to collect, so the target isn't raised for it.
+		expect(expectedEntryCount(['a', 'b'], [{ userId: 'a', status: 'waived' }])).toBe(1)
+	})
+	it('still counts a paid rebuy on top of a waived entry', () => {
+		expect(
+			expectedEntryCount(
+				['a'],
+				[
+					{ userId: 'a', status: 'waived' },
+					{ userId: 'a', status: 'paid' },
+				],
+			),
+		).toBe(1)
+	})
 })
 
 describe('calculatePot', () => {
@@ -75,6 +91,15 @@ describe('calculatePot', () => {
 				{ amount: '10.00', status: 'refunded' },
 			]),
 		).toEqual({ confirmed: '10.00', pending: '0.00', total: '10.00', refunded: '10.00' })
+	})
+
+	it('banks nothing for a waived entry — it is a free one (#283)', () => {
+		expect(
+			calculatePot([
+				{ amount: '10.00', status: 'paid' },
+				{ amount: '10.00', status: 'waived' },
+			]),
+		).toEqual({ confirmed: '10.00', pending: '0.00', total: '10.00', refunded: '0.00' })
 	})
 
 	it('sums every refunded row', () => {

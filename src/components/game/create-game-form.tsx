@@ -72,6 +72,10 @@ export function CreateGameForm({
 	const [startingLives, setStartingLives] = useState(0)
 	const [numberOfPicks, setNumberOfPicks] = useState(10)
 	const [allowRebuys, setAllowRebuys] = useState(true)
+	// Lightning rollover: off unless the creator asks for it. A game that rolls
+	// over can't be ended by a tie, so it's a deliberate choice about what the pot
+	// does rather than a default anybody inherits (#283).
+	const [rollover, setRollover] = useState(false)
 	// Pre-filled from the creator's user record — set it once and every future
 	// game they create starts with it already in place.
 	const [paymentProvider, setPaymentProvider] = useState<PaymentProvider | null>(
@@ -96,10 +100,14 @@ export function CreateGameForm({
 			numberOfPicks?: number
 			startingLives?: number
 			allowRebuys?: boolean
+			rollover?: boolean
 		} = {}
 		if (mode === 'turbo' || mode === 'cup') modeConfig.numberOfPicks = numberOfPicks
 		if (mode === 'cup') modeConfig.startingLives = startingLives
 		if (mode === 'classic') modeConfig.allowRebuys = allowRebuys
+		// Turbo only: cup's extra tiebreak layers and classic's round-to-round shape
+		// are out of scope for the rollover (#283).
+		if (mode === 'turbo') modeConfig.rollover = rollover
 
 		const res = await fetch('/api/games', {
 			method: 'POST',
@@ -316,6 +324,20 @@ export function CreateGameForm({
 									onChange={(e) => setStartingLives(Number(e.target.value))}
 									className="w-24"
 								/>
+							</div>
+						)}
+
+						{mode === 'turbo' && (
+							<div className="flex items-start justify-between gap-3">
+								<div>
+									<Label htmlFor="rollover-toggle">Roll the pot over on a tie</Label>
+									<p className="text-xs text-muted-foreground mt-0.5">
+										If on, a tied longest streak doesn't split the pot — the game ends with no
+										winner and the whole pot carries into a follow-up game next gameweek. Fixed at
+										creation.
+									</p>
+								</div>
+								<Switch id="rollover-toggle" checked={rollover} onCheckedChange={setRollover} />
 							</div>
 						)}
 
