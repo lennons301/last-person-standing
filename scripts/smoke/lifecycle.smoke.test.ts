@@ -1211,7 +1211,17 @@ describe('lifecycle: turbo rollover', () => {
 	 * `nextRound: false` is the end-of-season case: no gameweek to roll into, so
 	 * the game must settle exactly as it did before #283.
 	 */
-	async function rolloverGame(opts: { nextRound: boolean }) {
+	type RolloverContext = {
+		gameId: string
+		gp1: string
+		gp2: string
+		fx: string
+		r1: string
+		r2: string | null
+		teams: { a: string; b: string }
+	}
+
+	async function rolloverGame(opts: { nextRound: boolean }): Promise<RolloverContext> {
 		const compId = await makeCompetition({ type: 'league', dataSource: 'fpl' })
 		const a = await makeTeam({ name: 'A', shortName: 'A' })
 		const b = await makeTeam({ name: 'B', shortName: 'B' })
@@ -1245,7 +1255,7 @@ describe('lifecycle: turbo rollover', () => {
 	}
 
 	/** Both players back the home side at rank 1 — same streak, same goals. */
-	async function pickHomeWinEach(ctx: Awaited<ReturnType<typeof rolloverGame>>) {
+	async function pickHomeWinEach(ctx: RolloverContext) {
 		for (const gamePlayerId of [ctx.gp1, ctx.gp2]) {
 			await makePick({
 				gameId: ctx.gameId,
