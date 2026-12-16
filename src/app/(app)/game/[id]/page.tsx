@@ -13,6 +13,7 @@ import { getCupLadderData } from '@/lib/game/cup-standings-queries'
 import { buildGameView, type GameViewPickInput } from '@/lib/game/game-view'
 import { evaluateJoinability, JOIN_BLOCKED_COPY } from '@/lib/game/joinability'
 import { resolveModeConfig } from '@/lib/game/mode-config'
+import { gameModeLabel } from '@/lib/game/mode-label'
 import { getGameDetail } from '@/lib/game/read/game-detail'
 import {
 	getClassicPickData,
@@ -477,7 +478,7 @@ export default async function GameDetailPage({
 				/>
 			) : (
 				<div className="p-4 rounded-lg border border-border bg-card text-sm text-muted-foreground">
-					{game.gameMode[0].toUpperCase() + game.gameMode.slice(1)} pick interface coming soon.
+					{gameModeLabel(game.gameMode)} pick interface coming soon.
 				</div>
 			)
 		) : (
