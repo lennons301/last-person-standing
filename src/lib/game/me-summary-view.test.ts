@@ -3,6 +3,7 @@ import { PREMIER_LEAGUE_FAMILY_KEY, WORLD_CUP_FAMILY_KEY } from '@/lib/game/comp
 import {
 	type BuildMeSummaryInput,
 	buildMeSummaryView,
+	collapseRolloverChains,
 	type MeSummaryView,
 	parseTeamSeasonFilters,
 	type SummaryGameMode,
@@ -1336,6 +1337,24 @@ describe('buildMeSummaryView money', () => {
 		expect(view.money.freeGames).toBe(1)
 	})
 
+	it('never stakes a waived entry — it was free money in, not a deposit', () => {
+		const view = summary(
+			buildMeSummaryView(
+				input({
+					games: [game({ gameId: 'g1' })],
+					// The Lightning rollover's free entry for tying the longest streak
+					// (#283). `calculatePot` banks nothing for it either, which is what
+					// keeps the two figures reconciled.
+					payments: [stake('g1', '10.00', 'paid'), stake('g1', '10.00', 'waived')],
+				}),
+			),
+		)
+
+		expect(view.money.stake).toBe('10.00')
+		expect(view.money.net).toBe('-10.00')
+		expect(view.money.games.map((g) => g.stake)).toEqual(['10.00'])
+	})
+
 	it('breaks the total down into a row per game, biggest loss first', () => {
 		const view = summary(
 			buildMeSummaryView(
@@ -1513,5 +1532,142 @@ describe('team season search params', () => {
 			'premier-league': '2024/25',
 			'fifa-world-cup': '2026',
 		})
+	})
+})
+
+describe('buildMeSummaryView — Lightning rollover chains (#283)', () => {
+	/** Leg `n` of a chain rooted at `root`. */
+	const leg = (gameId: string, root: string, n: number, overrides: Partial<SummaryGameRow> = {}) =>
+		game({
+			gameId,
+			gameMode: 'turbo',
+			gameName: `Friday Lightning (leg ${n})`,
+			rolloverChain: { rootGameId: root, leg: n },
+			...overrides,
+		})
+
+	it('counts a whole chain as one game played', () => {
+		const view = summary(
+			buildMeSummaryView(
+				input({
+					games: [
+						game({ gameId: 'root', gameMode: 'turbo', gameName: 'Friday Lightning' }),
+						leg('leg-2', 'root', 2),
+						leg('leg-3', 'root', 3, { playerStatus: 'winner' }),
+					],
+				}),
+			),
+		)
+
+		expect(view.headline.gamesPlayed).toBe(1)
+		// Won at the end of the chain is the chain won — the earlier legs resolved
+		// nobody, which is why the pot was still there to take.
+		expect(view.headline.gamesWon).toBe(1)
+		expect(played(view, 'turbo').gamesPlayed).toBe(1)
+		expect(played(view, 'turbo').competitions.map((c) => c.gamesPlayed)).toEqual([1])
+	})
+
+	it('sums the stake across every leg into one money row, named by the last', () => {
+		const view = summary(
+			buildMeSummaryView(
+				input({
+					games: [
+						game({ gameId: 'root', gameMode: 'turbo', gameName: 'Friday Lightning' }),
+						leg('leg-2', 'root', 2, { playerStatus: 'winner' }),
+					],
+					payments: [
+						stake('root', '10.00'),
+						// The free entry the tie earned them: in the field, not in the pot.
+						stake('leg-2', '10.00', 'waived'),
+					],
+					payouts: [won('leg-2', '40.00')],
+				}),
+			),
+		)
+
+		expect(view.money.stake).toBe('10.00')
+		expect(view.money.winnings).toBe('40.00')
+		expect(view.money.games).toEqual([
+			{
+				gameId: 'leg-2',
+				name: 'Friday Lightning (leg 2)',
+				competitionName: 'Premier League 2025/26',
+				gameMode: 'turbo',
+				stake: '10.00',
+				winnings: '40.00',
+				net: '30.00',
+			},
+		])
+	})
+
+	it('counts a continuing player`s second entry as a second stake on the chain', () => {
+		const view = summary(
+			buildMeSummaryView(
+				input({
+					games: [
+						game({ gameId: 'root', gameMode: 'turbo', gameName: 'Friday Lightning' }),
+						leg('leg-2', 'root', 2),
+					],
+					// Their streak fell short, so there was no free entry — they paid the
+					// follow-up game's own fee through the ordinary join flow.
+					payments: [stake('root', '10.00'), stake('leg-2', '10.00')],
+				}),
+			),
+		)
+
+		expect(view.money.stake).toBe('20.00')
+		expect(view.money.games.map((g) => g.stake)).toEqual(['20.00'])
+		expect(view.money.freeGames).toBe(0)
+	})
+
+	it('keeps a chain together when the player sat a leg out', () => {
+		// Nothing of leg 2 is in their rows at all — they joined again at leg 3 —
+		// and the grouping still holds, because it is on the chain's root.
+		const view = summary(
+			buildMeSummaryView(
+				input({
+					games: [
+						game({ gameId: 'root', gameMode: 'turbo', gameName: 'Friday Lightning' }),
+						leg('leg-3', 'root', 3),
+					],
+					payments: [stake('root', '10.00'), stake('leg-3', '30.00')],
+				}),
+			),
+		)
+
+		expect(view.headline.gamesPlayed).toBe(1)
+		expect(view.money.stake).toBe('40.00')
+	})
+
+	it('leaves the games in no chain exactly as they were — one apiece', () => {
+		const view = summary(
+			buildMeSummaryView(
+				input({
+					games: [game({ gameId: 'g1' }), game({ gameId: 'g2' })],
+				}),
+			),
+		)
+
+		expect(view.headline.gamesPlayed).toBe(2)
+	})
+})
+
+describe('collapseRolloverChains', () => {
+	it('orders a chain`s legs by leg number, whatever order the rows arrived in', () => {
+		const rows = [
+			game({ gameId: 'leg-3', rolloverChain: { rootGameId: 'root', leg: 3 } }),
+			game({ gameId: 'root' }),
+			game({ gameId: 'leg-2', rolloverChain: { rootGameId: 'root', leg: 2 } }),
+		]
+		const [contest] = collapseRolloverChains(rows)
+
+		expect(contest.legs.map((g) => g.gameId)).toEqual(['root', 'leg-2', 'leg-3'])
+		expect(contest.latest.gameId).toBe('leg-3')
+	})
+
+	it('makes each unlinked game a contest of its own', () => {
+		const contests = collapseRolloverChains([game({ gameId: 'a' }), game({ gameId: 'b' })])
+		expect(contests.map((c) => c.latest.gameId)).toEqual(['a', 'b'])
+		expect(contests.every((c) => c.legs.length === 1)).toBe(true)
 	})
 })

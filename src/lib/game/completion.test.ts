@@ -179,6 +179,25 @@ describe('checkTurboCompletion', () => {
 			]),
 		])
 		expect(result.winnerPlayerIds).toEqual(['p2'])
+		// The step before the goals tiebreak, reported so a Lightning rollover can
+		// replace that step rather than consult its result (#283).
+		expect(result.streakLeaders.sort()).toEqual(['p1', 'p2'])
+	})
+
+	it('reports one streak leader when the streak alone decided it', () => {
+		const result = checkTurboCompletion([
+			tp('p1', [
+				[1, true, 1],
+				[2, true, 1],
+			]),
+			tp('p2', [[1, true, 5]]),
+		])
+		expect(result.streakLeaders).toEqual(['p1'])
+	})
+
+	it('reports no streak leaders on a total wipeout — nobody led anything', () => {
+		const result = checkTurboCompletion([tp('p1', [[1, false]]), tp('p2', [[1, false]])])
+		expect(result.streakLeaders).toEqual([])
 	})
 
 	it('splits on full tie', () => {

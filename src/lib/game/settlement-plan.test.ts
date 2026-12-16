@@ -1,11 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { TurboCompletionResult } from './completion'
 import type { ModeConfig } from './mode-config'
 import {
 	allFixturesTerminal,
 	deriveSettlement,
 	isRoundSettled,
+	planTurboRollover,
 	type SettlementCupFixture,
 	type SettlementFacts,
+	type SettlementNextRound,
 	type SettlementPick,
 	type SettlementPlayer,
 	type SettlementRoundFixture,
@@ -529,6 +532,153 @@ describe('deriveSettlement — turbo', () => {
 		)
 		expect(plan.pickWrites).toHaveLength(1)
 		expect(plan.completion).toBeNull()
+	})
+})
+
+/* ────────────────────────────────────────────────────────────────────── */
+
+describe('planTurboRollover', () => {
+	const TURBO_ON = { rollover: true }
+	const NEXT: SettlementNextRound = { id: 'round-2', hasFixtures: true, deadlinePassed: false }
+
+	/** A turbo verdict as `checkTurboCompletion` reports one. */
+	function verdict(over: Partial<TurboCompletionResult> = {}): TurboCompletionResult {
+		return {
+			completed: true,
+			winnerPlayerIds: ['gp-1'],
+			reason: 'turbo-single-round',
+			streakLeaders: ['gp-1'],
+			...over,
+		}
+	}
+
+	it('rolls over a two-way streak tie, whatever the goals tiebreak made of it', () => {
+		// The goals tiebreak has already separated them — rollover ignores it.
+		const tie = verdict({ winnerPlayerIds: ['gp-1'], streakLeaders: ['gp-1', 'gp-2'] })
+		expect(planTurboRollover(TURBO_ON, tie, NEXT)).toEqual({
+			nextRoundId: 'round-2',
+			freeEntryGamePlayerIds: ['gp-1', 'gp-2'],
+		})
+	})
+
+	it('rolls over a three-way streak tie and frees every one of them', () => {
+		const tie = verdict({ winnerPlayerIds: ['gp-2'], streakLeaders: ['gp-1', 'gp-2', 'gp-3'] })
+		expect(planTurboRollover(TURBO_ON, tie, NEXT)?.freeEntryGamePlayerIds).toEqual([
+			'gp-1',
+			'gp-2',
+			'gp-3',
+		])
+	})
+
+	it('does not roll over when the streak itself decided it — goals tied or not', () => {
+		expect(planTurboRollover(TURBO_ON, verdict(), NEXT)).toBeNull()
+	})
+
+	it('rolls over a total wipeout, with nobody freed', () => {
+		const wipeout = verdict({
+			winnerPlayerIds: [],
+			reason: 'turbo-total-wipeout',
+			refund: true,
+			streakLeaders: [],
+		})
+		expect(planTurboRollover(TURBO_ON, wipeout, NEXT)).toEqual({
+			nextRoundId: 'round-2',
+			freeEntryGamePlayerIds: [],
+		})
+	})
+
+	it('falls back to today`s tiebreak with the setting off', () => {
+		const tie = verdict({ streakLeaders: ['gp-1', 'gp-2'] })
+		expect(planTurboRollover({ rollover: false }, tie, NEXT)).toBeNull()
+	})
+
+	it('falls back when there is no next gameweek to play', () => {
+		const tie = verdict({ streakLeaders: ['gp-1', 'gp-2'] })
+		expect(planTurboRollover(TURBO_ON, tie, null)).toBeNull()
+	})
+
+	it('falls back when the next gameweek has no fixtures, or has already closed', () => {
+		const tie = verdict({ streakLeaders: ['gp-1', 'gp-2'] })
+		expect(planTurboRollover(TURBO_ON, tie, { ...NEXT, hasFixtures: false })).toBeNull()
+		expect(planTurboRollover(TURBO_ON, tie, { ...NEXT, deadlinePassed: true })).toBeNull()
+	})
+})
+
+describe('deriveSettlement — turbo rollover', () => {
+	const TURBO_ROLLOVER: ModeConfig = { mode: 'turbo', numberOfPicks: 10, rollover: true }
+
+	/** Two players, one fixture, one rank-1 pick each — a streak tie by design. */
+	function tiedFacts(config: ModeConfig, over: Partial<SettlementFacts> = {}): SettlementFacts {
+		const mine = pick('pick-1', { confidenceRank: 1, predictedResult: 'home_win' })
+		const theirs = pick('pick-2', {
+			gamePlayerId: 'gp-2',
+			confidenceRank: 1,
+			predictedResult: 'home_win',
+		})
+		return facts(config, {
+			fixturePicks: [mine, theirs],
+			roundPicks: [mine, theirs],
+			players: [player('gp-1'), player('gp-2')],
+			...over,
+		})
+	}
+
+	it('completes with nobody crowned and carries the pot to the next gameweek', () => {
+		const plan = deriveSettlement(tiedFacts(TURBO_ROLLOVER))
+		expect(plan.completion).toMatchObject({
+			completed: true,
+			reason: 'turbo-rolled-over',
+			winnerPlayerIds: [],
+		})
+		// Neither a payout nor a refund: the stakes stay where they are.
+		expect(plan.completion?.refund).toBeUndefined()
+		expect(plan.rollover).toEqual({
+			nextRoundId: 'round-2',
+			freeEntryGamePlayerIds: ['gp-1', 'gp-2'],
+		})
+		expect(plan.gameCompleted).toBe(true)
+		expect(plan.completeRound).toBe(true)
+	})
+
+	it('splits exactly as it does today when the season has no gameweek left', () => {
+		const plan = deriveSettlement(tiedFacts(TURBO_ROLLOVER, { nextRound: null }))
+		expect(plan.rollover).toBeNull()
+		expect(plan.completion).toMatchObject({
+			reason: 'turbo-single-round',
+			winnerPlayerIds: ['gp-1', 'gp-2'],
+		})
+	})
+
+	it('refunds a total wipeout when the season has no gameweek left', () => {
+		const wrong = pick('pick-1', { confidenceRank: 1, predictedResult: 'away_win' })
+		const plan = deriveSettlement(
+			facts(TURBO_ROLLOVER, {
+				fixturePicks: [wrong],
+				roundPicks: [wrong],
+				nextRound: null,
+			}),
+		)
+		expect(plan.rollover).toBeNull()
+		expect(plan.completion).toMatchObject({ reason: 'turbo-total-wipeout', refund: true })
+	})
+
+	it('leaves a game decided on streak alone to its ordinary payout', () => {
+		// gp-2 got their pick wrong, so gp-1 leads on streak and wins outright.
+		const mine = pick('pick-1', { confidenceRank: 1, predictedResult: 'home_win' })
+		const theirs = pick('pick-2', {
+			gamePlayerId: 'gp-2',
+			confidenceRank: 1,
+			predictedResult: 'away_win',
+		})
+		const plan = deriveSettlement(
+			facts(TURBO_ROLLOVER, {
+				fixturePicks: [mine, theirs],
+				roundPicks: [mine, theirs],
+				players: [player('gp-1'), player('gp-2')],
+			}),
+		)
+		expect(plan.rollover).toBeNull()
+		expect(plan.completion).toMatchObject({ winnerPlayerIds: ['gp-1'] })
 	})
 })
 
