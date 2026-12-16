@@ -171,6 +171,12 @@ export async function makeGame(opts: {
 	startingRoundId?: string
 	createdBy?: string
 	modeConfig?: Record<string, unknown>
+	/**
+	 * What one entry costs. Null (the default) is a free game, which has no
+	 * payment rows at all — pass a fee for a scenario about money, such as the
+	 * Lightning rollover's waived entries.
+	 */
+	entryFee?: string | null
 }): Promise<string> {
 	const [g] = await db
 		.insert(game)
@@ -184,6 +190,7 @@ export async function makeGame(opts: {
 			inviteCode: `smoke-${Math.random().toString(36).slice(2, 10)}`,
 			status: 'active',
 			modeConfig: opts.modeConfig ?? {},
+			entryFee: opts.entryFee ?? null,
 		})
 		.returning()
 	return g.id
