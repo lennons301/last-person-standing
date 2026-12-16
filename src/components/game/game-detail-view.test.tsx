@@ -66,6 +66,7 @@ function game(overrides: Record<string, unknown> = {}) {
 		adminPayments,
 		myCurrentRoundPick: null,
 		currentRound: null,
+		rollover: null,
 		defaultShareVariant: 'standings' as const,
 		liveShareAvailable: false,
 		winnerShareAvailable: false,

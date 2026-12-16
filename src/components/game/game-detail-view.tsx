@@ -10,6 +10,7 @@ import { ManageGameFold } from '@/components/game/manage-game-fold'
 import type { PaymentStatus } from '@/components/game/payment-status-chip'
 import type { AdminPayment } from '@/components/game/payments-panel'
 import { RebuyActions, RebuyOfferNotice, RebuyPendingNotice } from '@/components/game/rebuy-actions'
+import { RolloverNotice } from '@/components/game/rollover-notice'
 import { RoundStrip, type RoundStripInfo } from '@/components/game/round-strip'
 import { RoundSummaryCard } from '@/components/game/round-summary-card'
 import { SettleUpNotice } from '@/components/game/settle-up-notice'
@@ -23,6 +24,7 @@ import { type TurboRoundSummary, TurboStandings } from '@/components/standings/t
 import type { CupLadderData } from '@/lib/game/cup-standings-queries'
 import type { GameViewDescriptor } from '@/lib/game/game-view'
 import type { GridPlayer, GridRound } from '@/lib/game/read/standings'
+import type { GameRolloverView } from '@/lib/game/rollover'
 import type { RoundSummaryView } from '@/lib/game/round-summary-view'
 import type { PotBreakdown } from '@/lib/game-logic/prizes'
 import type { PaymentProvider } from '@/lib/payments/payment-link'
@@ -56,6 +58,12 @@ interface GameDetailViewProps {
 			kickoffLabel: string
 		} | null
 		currentRound: RoundStripInfo | null
+		/**
+		 * The game's place in a Lightning rollover chain, or null for a game in no
+		 * chain — which is every game bar a turbo one that tied or followed one that
+		 * did (#283).
+		 */
+		rollover: GameRolloverView | null
 		defaultShareVariant: 'standings' | 'live' | 'winner'
 		liveShareAvailable: boolean
 		winnerShareAvailable: boolean
@@ -204,6 +212,11 @@ export function GameDetailView({
 						)
 					}
 				/>
+
+				{/* Above the round strip: which pot this game is playing for is context
+				    for everything below it, and on a completed tied leg it is the only
+				    thing on the page that says what happened to the money. */}
+				{game.rollover && <RolloverNotice rollover={game.rollover} />}
 
 				{!view.demote.roundStrip && game.currentRound && game.status !== 'completed' && (
 					<RoundStrip round={game.currentRound} />

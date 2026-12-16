@@ -31,6 +31,7 @@ import { and, eq, inArray } from 'drizzle-orm'
 import type { db } from '@/lib/db'
 import { isAdminRemoved } from '@/lib/game/elimination'
 import { generateInviteCode } from '@/lib/game/invite-code'
+import { calculatePot } from '@/lib/game-logic/prizes'
 import { game, gamePlayer } from '@/lib/schema/game'
 import { payment } from '@/lib/schema/payment'
 
@@ -168,6 +169,75 @@ export async function loadJoinEntryFee(
 }
 
 /**
+ * What one game of a chain says about the chain, for the game page (#283).
+ *
+ * Null for every game in no chain at all, which is what keeps the page exactly
+ * what it was for them — there is no "leg 1 of 1" notice on an ordinary game.
+ */
+export interface GameRolloverView {
+	/** Which leg of the chain this game is. The chain's first game is leg 1. */
+	leg: number
+	/** The game whose pot was carried into this one, and a link back to it. */
+	carriedFrom: { gameId: string; name: string } | null
+	/**
+	 * The follow-up game this game's pot was carried into. Set on the tied,
+	 * non-final legs — the ones that completed with nobody crowned — so a player
+	 * looking at the game they tied can follow the pot forward.
+	 */
+	carriedInto: { gameId: string; name: string } | null
+	/**
+	 * What every leg up to and including this one has had paid into it — the
+	 * accumulated pot the eventual winner of the chain takes, which is the figure
+	 * `applyAutoCompletion` pays out. A fixed-2 string, like every other money
+	 * figure on the page.
+	 */
+	accumulatedPot: string
+}
+
+/**
+ * The chain as this game sees it: where the pot came from, where it went, and
+ * how much of it there is.
+ *
+ * Only turbo can roll over, so a classic or cup game answers null without a
+ * query — which is the game page's ordinary path. A turbo game costs one indexed
+ * lookup for the follow-up game, and the pot addition happens only for a game
+ * that turns out to be in a chain.
+ */
+export async function loadGameRolloverView(
+	conn: Queryable,
+	gameRow: { id: string; gameMode: string; rolledOverFromGameId: string | null },
+): Promise<GameRolloverView | null> {
+	if (gameRow.gameMode !== 'turbo') return null
+
+	const child: { id: string; name: string } | undefined = await conn.query.game.findFirst({
+		where: eq(game.rolledOverFromGameId, gameRow.id),
+		columns: { id: true, name: true },
+	})
+	if (gameRow.rolledOverFromGameId === null && !child) return null
+
+	const chainIds = await loadRolloverChainIds(conn, gameRow.id)
+	const parent: { id: string; name: string } | undefined = gameRow.rolledOverFromGameId
+		? await conn.query.game.findFirst({
+				where: eq(game.id, gameRow.rolledOverFromGameId),
+				columns: { id: true, name: true },
+			})
+		: undefined
+
+	// Every leg's entries, added up the one way the app adds up a pot — so the
+	// figure on the page is the figure the winner is paid.
+	const payments = await conn.query.payment.findMany({
+		where: inArray(payment.gameId, chainIds),
+	})
+
+	return {
+		leg: chainIds.length,
+		carriedFrom: parent ? { gameId: parent.id, name: parent.name } : null,
+		carriedInto: child ? { gameId: child.id, name: child.name } : null,
+		accumulatedPot: calculatePot(payments).total,
+	}
+}
+
+/**
  * What to call the follow-up game. The chain reads as one contest played out
  * over several gameweeks, so the name says which leg this is rather than
  * inventing a second name for the same game.
@@ -259,16 +329,22 @@ export async function createRolloverGame(
 			await tx
 				.insert(gamePlayer)
 				.values(userIds.map((userId) => ({ gameId: created.id, userId, livesRemaining: 0 })))
-			await tx.insert(payment).values(
-				userIds.map((userId) => ({
-					gameId: created.id,
-					userId,
-					// What the free entry was worth, so the payments panel can say so.
-					// It is never added into a pot: `calculatePot` has no `waived` branch.
-					amount: parent.entryFee ?? '0.00',
-					status: 'waived' as const,
-				})),
-			)
+			// A free game gets no payment row at all, waived or otherwise — the same
+			// rule the join route follows, and what keeps a free game out of the `/me`
+			// money breakdown instead of in it as a row of noughts.
+			const entryFee = parent.entryFee
+			if (entryFee) {
+				await tx.insert(payment).values(
+					userIds.map((userId) => ({
+						gameId: created.id,
+						userId,
+						// What the free entry was worth, so the payments panel can say so.
+						// It is never added into a pot: `calculatePot` has no `waived` branch.
+						amount: entryFee,
+						status: 'waived' as const,
+					})),
+				)
+			}
 		}
 	}
 

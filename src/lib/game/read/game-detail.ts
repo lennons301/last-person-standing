@@ -3,6 +3,7 @@ import { db } from '@/lib/db'
 import { activeField, canAdminReinstate, isAdminRemoved } from '@/lib/game/elimination'
 import { type ModeConfig, resolveModeConfig } from '@/lib/game/mode-config'
 import { isRebuyEligible } from '@/lib/game/rebuy'
+import { type GameRolloverView, loadGameRolloverView } from '@/lib/game/rollover'
 import { resolveRoundAfterStarting, resolveStartingRound } from '@/lib/game/starting-round'
 import { calculatePot, expectedEntryCount, type PotBreakdown } from '@/lib/game-logic/prizes'
 import type { PaymentProvider } from '@/lib/payments/payment-link'
@@ -128,6 +129,13 @@ export interface GameDetail {
 	defaultShareVariant: 'standings' | 'live' | 'winner'
 	liveShareAvailable: boolean
 	winnerShareAvailable: boolean
+	/**
+	 * Where this game sits in a Lightning rollover chain: the leg it is, the games
+	 * either side of it and the pot they have accumulated between them (#283).
+	 * Null for every game in no chain, which is every game but a turbo one that
+	 * tied or followed one that did.
+	 */
+	rollover: GameRolloverView | null
 }
 
 export async function getGameDetail(gameId: string, userId: string): Promise<GameDetail | null> {
@@ -427,6 +435,7 @@ export async function getGameDetail(gameId: string, userId: string): Promise<Gam
 		defaultShareVariant,
 		liveShareAvailable,
 		winnerShareAvailable,
+		rollover: await loadGameRolloverView(db, gameData),
 	}
 }
 
