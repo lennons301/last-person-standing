@@ -13,6 +13,7 @@ import {
 	type TeamRecordFamily,
 	teamSeasonQuery,
 } from '@/lib/game/me-summary-view'
+import { GAME_MODE_LABELS } from '@/lib/game/mode-label'
 
 /** A rate as whole percent, or a dash where there's nothing to divide by. */
 function percent(rate: number | null): string {
@@ -24,11 +25,7 @@ function average(value: number | null): string {
 	return value === null ? '—' : String(Number(value.toFixed(1)))
 }
 
-const MODE_NAMES: Record<SummaryGameMode, string> = {
-	classic: 'Classic',
-	turbo: 'Turbo',
-	cup: 'Cup',
-}
+const MODE_NAMES: Record<SummaryGameMode, string> = GAME_MODE_LABELS
 
 /** What each mode's section says it measures, in that mode's own terms. */
 const MODE_BLURBS: Record<SummaryGameMode, string> = {
@@ -39,7 +36,7 @@ const MODE_BLURBS: Record<SummaryGameMode, string> = {
 
 const NEVER_PLAYED: Record<SummaryGameMode, string> = {
 	classic: "You haven't played a classic game yet.",
-	turbo: "You haven't played a turbo game yet.",
+	turbo: "You haven't played a Lightning game yet.",
 	cup: "You haven't played a cup game yet.",
 }
 

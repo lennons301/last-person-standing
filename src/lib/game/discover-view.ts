@@ -43,6 +43,7 @@
  */
 
 import { evaluateJoinability } from '@/lib/game/joinability'
+import { GAME_MODE_LABELS } from '@/lib/game/mode-label'
 import { type CompetitionType, roundLabelLong } from '@/lib/game/round-label'
 import type { GameMode, GameStatus, GameVisibility } from '@/lib/types'
 
@@ -74,7 +75,7 @@ export interface DiscoverGameView {
 	/** Public games list their code: the card's link into the join flow. */
 	inviteCode: string
 	mode: GameMode
-	/** 'Classic' | 'Turbo' | 'Cup'. */
+	/** 'Classic' | 'Lightning' | 'Cup'. */
 	modeLabel: string
 	competition: string
 	playerCount: number
@@ -96,12 +97,6 @@ export interface DiscoverGameView {
 export interface DiscoverView {
 	openToJoin: DiscoverGameView[]
 	inProgress: DiscoverGameView[]
-}
-
-const MODE_LABELS: Record<GameMode, string> = {
-	classic: 'Classic',
-	turbo: 'Turbo',
-	cup: 'Cup',
 }
 
 /**
@@ -127,7 +122,7 @@ function toView(row: DiscoverGameRow): DiscoverGameView {
 		name: row.name,
 		inviteCode: row.inviteCode,
 		mode: row.gameMode,
-		modeLabel: MODE_LABELS[row.gameMode],
+		modeLabel: GAME_MODE_LABELS[row.gameMode],
 		competition: row.competitionName,
 		playerCount: row.playerCount,
 		maxPlayers: row.maxPlayers,

@@ -112,7 +112,7 @@ describe('GameDetailView management fold', () => {
 		render(<GameDetailView game={game()} view={view} pickSection={null} />)
 
 		expect(screen.getByRole('heading', { name: 'Cup Tuesday' })).toBeTruthy()
-		expect(screen.getByRole('button', { name: 'How classic mode works' })).toBeTruthy()
+		expect(screen.getByRole('button', { name: 'How Classic mode works' })).toBeTruthy()
 		expect(screen.getByRole('button', { name: /£30\.00 pot/ })).toBeTruthy()
 		expect(screen.getByText(/of\s+4 in/)).toBeTruthy()
 		// Invite code and entry fee left the persistent page for the share flow

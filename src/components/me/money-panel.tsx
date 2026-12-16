@@ -1,4 +1,5 @@
 import type { MoneySummary, SummaryGameMode } from '@/lib/game/me-summary-view'
+import { GAME_MODE_LABELS } from '@/lib/game/mode-label'
 
 /**
  * What the fold reveals: the headline profit or loss, and the games behind it.
@@ -22,11 +23,7 @@ function pounds(amount: string): string {
 	return `£${Number.parseFloat(amount).toFixed(2)}`
 }
 
-const MODE_NAMES: Record<SummaryGameMode, string> = {
-	classic: 'Classic',
-	turbo: 'Turbo',
-	cup: 'Cup',
-}
+const MODE_NAMES: Record<SummaryGameMode, string> = GAME_MODE_LABELS
 
 function Figure({ label, value, note }: { label: string; value: string; note?: string }) {
 	return (

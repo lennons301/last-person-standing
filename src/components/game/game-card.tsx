@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { Card } from '@/components/ui/card'
 import { formatDeadline } from '@/lib/format'
+import { gameModeLabel } from '@/lib/game/mode-label'
 import type { DashboardGame } from '@/lib/game/queries'
 import { StatusBadge } from './status-badge'
 
@@ -12,7 +13,7 @@ export function GameCard({ game }: GameCardProps) {
 	const isCompleted = game.status === 'completed'
 	const isEliminated = game.myStatus === 'eliminated'
 	const needsPick = !game.myPickSubmitted && game.myStatus === 'alive' && game.currentRoundName
-	const modeLabel = game.gameMode[0].toUpperCase() + game.gameMode.slice(1)
+	const modeLabel = gameModeLabel(game.gameMode)
 	// A week-1 exit with the rebuy window still open isn't the dead end an
 	// eliminated card usually is — keep it looking alive and flag it (#277).
 	const dimmed = isCompleted || (isEliminated && !game.isRebuyEligible)

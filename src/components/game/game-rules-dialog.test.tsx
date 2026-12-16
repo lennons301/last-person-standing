@@ -13,10 +13,13 @@ describe('GameRulesDialog', () => {
 	})
 
 	it('renders the matching rules for each mode', () => {
+		// turbo's dialog title reads "Lightning" — the mode's player-facing name —
+		// rather than the identifier itself.
+		const titles = { classic: 'classic', turbo: 'lightning', cup: 'cup' } as const
 		for (const mode of ['classic', 'turbo', 'cup'] as const) {
 			const { unmount } = render(<GameRulesDialog mode={mode} open={true} onOpenChange={vi.fn()} />)
 			expect(
-				screen.getByRole('dialog', { name: new RegExp(`${mode} — how it works`, 'i') }),
+				screen.getByRole('dialog', { name: new RegExp(`${titles[mode]} — how it works`, 'i') }),
 			).toBeTruthy()
 			unmount()
 		}

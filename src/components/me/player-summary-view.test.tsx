@@ -215,7 +215,7 @@ describe('PlayerSummaryView', () => {
 	it('shows longest and average streak in a single-round mode', () => {
 		render(<PlayerSummaryView summary={withModes([TURBO])} />)
 
-		const turbo = section('Turbo')
+		const turbo = section('Lightning')
 		expect(stat(turbo, 'Longest streak')).toBe('5')
 		expect(stat(turbo, 'Average streak')).toBe('3.5')
 	})
@@ -224,7 +224,7 @@ describe('PlayerSummaryView', () => {
 		const inPlay: ModeSection = { ...TURBO, streak: { longest: null, average: null, games: 0 } }
 		render(<PlayerSummaryView summary={withModes([inPlay])} />)
 
-		const turbo = section('Turbo')
+		const turbo = section('Lightning')
 		expect(stat(turbo, 'Longest streak')).toBe('—')
 		expect(within(turbo).getByText(/no completed/i)).toBeTruthy()
 	})

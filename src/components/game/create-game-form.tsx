@@ -15,6 +15,7 @@ import {
 	SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { GAME_MODE_LABELS } from '@/lib/game/mode-label'
 import type { PaymentProvider } from '@/lib/payments/payment-link'
 import { cn } from '@/lib/utils'
 import { PaymentHandleField } from './payment-handle-field'
@@ -193,7 +194,7 @@ export function CreateGameForm({
 											isCupOnLeague && 'opacity-50 cursor-not-allowed hover:border-border',
 										)}
 									>
-										<div className="font-display font-semibold capitalize">{m}</div>
+										<div className="font-display font-semibold">{GAME_MODE_LABELS[m]}</div>
 										<div className="text-xs text-muted-foreground mt-0.5">
 											{MODE_DESCRIPTIONS[m]}
 											{isCupOnLeague && (
