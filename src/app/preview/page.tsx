@@ -36,6 +36,12 @@ const GALLERIES = [
 			"The post-deadline card under the progress grid, plus its share text: a priced round, an unpriced competition, and the states the field's picks put it in.",
 	},
 	{
+		href: '/preview/rollover',
+		title: 'Lightning rollover',
+		description:
+			"A Lightning game's place in its chain: the tied leg the pot left, the follow-up it landed in, and a middle leg that is both.",
+	},
+	{
 		href: '/preview/live-scores',
 		title: 'Live scores',
 		description: 'The on-demand scores pop-out and its control, one payload per live scenario.',
