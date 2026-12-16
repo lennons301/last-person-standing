@@ -25,13 +25,21 @@ describe('GameIdentityBar', () => {
 		expect(screen.getByText('Premier League 2026/27')).toBeTruthy()
 	})
 
-	it('exposes the mode rules — with the entry fee — from the mode chip', () => {
-		renderBar({ mode: 'cup' })
-		expect(screen.queryByText('Cup — how it works')).toBeNull()
+	it.each([
+		['classic', 'Classic'],
+		['turbo', 'Lightning'],
+		['cup', 'Cup'],
+	] as const)('exposes the mode rules — with the entry fee — from the mode chip (%s)', (mode, label) => {
+		renderBar({ mode })
+		expect(screen.queryByText(`${label} — how it works`)).toBeNull()
 
-		fireEvent.click(screen.getByRole('button', { name: 'How cup mode works' }))
+		// The chip's visible text and its accessible name must name the mode
+		// the same way — otherwise a screen-reader user hears a different mode
+		// than a sighted user sees (turbo's chip reads "Lightning").
+		expect(screen.getByText(label)).toBeTruthy()
+		fireEvent.click(screen.getByRole('button', { name: `How ${label} mode works` }))
 
-		expect(screen.getByText('Cup — how it works')).toBeTruthy()
+		expect(screen.getByText(`${label} — how it works`)).toBeTruthy()
 		expect(screen.getByText('£10.00')).toBeTruthy()
 	})
 

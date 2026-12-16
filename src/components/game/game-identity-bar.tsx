@@ -47,7 +47,7 @@ export function GameIdentityBar({
 					<button
 						type="button"
 						onClick={() => setRulesOpen(true)}
-						aria-label={`How ${mode} mode works`}
+						aria-label={`How ${gameModeLabel(mode)} mode works`}
 						className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
 					>
 						{gameModeLabel(mode)}
