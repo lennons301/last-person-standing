@@ -121,14 +121,14 @@ function facts(modeConfig: ModeConfig, over: Partial<SettlementFacts> = {}): Set
 				fixture: null,
 			},
 		],
-		hasNextRound: true,
+		nextRound: { id: 'round-2', hasFixtures: true, deadlinePassed: false },
 		competitionRounds: [],
 		...over,
 	}
 }
 
 const CLASSIC: ModeConfig = { mode: 'classic', allowRebuys: false }
-const TURBO: ModeConfig = { mode: 'turbo', numberOfPicks: 10 }
+const TURBO: ModeConfig = { mode: 'turbo', numberOfPicks: 10, rollover: false }
 const CUP: ModeConfig = { mode: 'cup', numberOfPicks: 10, startingLives: 0 }
 
 /* ────────────────────────────────────────────────────────────────────── */
@@ -286,13 +286,13 @@ describe('deriveSettlement — classic', () => {
 	it('crowns on rounds-exhausted only once the round is fully settled', () => {
 		const settled = facts(CLASSIC, {
 			players: [player('gp-1'), player('gp-2')],
-			hasNextRound: false,
+			nextRound: null,
 		})
 		expect(deriveSettlement(settled).completion?.reason).toBe('rounds-exhausted')
 
 		const midRound = facts(CLASSIC, {
 			players: [player('gp-1'), player('gp-2')],
-			hasNextRound: false,
+			nextRound: null,
 			roundFixtures: [roundFixture(FIXTURE), roundFixture('fixture-2', { status: 'scheduled' })],
 		})
 		// The dc857c5f MD3 mis-crowning: no next round, but the round is still on.

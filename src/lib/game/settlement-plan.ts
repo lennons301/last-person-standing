@@ -579,7 +579,7 @@ export function planTurboRollover(
 	nextRound: SettlementNextRound | null,
 ): RolloverRequest | null {
 	if (!config.rollover) return null
-	if (!nextRound || !nextRound.hasFixtures || nextRound.deadlinePassed) return null
+	if (!nextRound?.hasFixtures || nextRound.deadlinePassed) return null
 	// A total wipeout: the pot rolls, the free entries don't.
 	if (completion.refund) return { nextRoundId: nextRound.id, freeEntryGamePlayerIds: [] }
 	if (completion.streakLeaders.length < 2) return null

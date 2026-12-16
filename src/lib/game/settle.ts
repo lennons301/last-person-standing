@@ -436,10 +436,16 @@ async function applyPlan(tx: Tx, plan: SettlementPlan): Promise<AppliedPlan> {
 		}
 	}
 
+	// A Lightning rollover's follow-up game sits on the next gameweek, so the
+	// round it needs opening is the one `applyAutoCompletion` reports back —
+	// opening it happens outside this transaction, like an advancement's.
+	let completionOpenRoundId: string | null = null
 	if (plan.completion) {
-		await applyAutoCompletion(tx, plan.gameId, plan.completion.winnerPlayerIds, {
+		const outcome = await applyAutoCompletion(tx, plan.gameId, plan.completion.winnerPlayerIds, {
 			refund: plan.completion.refund,
+			rollover: plan.rollover,
 		})
+		completionOpenRoundId = outcome.openRoundId
 	}
 
 	let roundCompleted: string | null = null
@@ -448,7 +454,10 @@ async function applyPlan(tx: Tx, plan: SettlementPlan): Promise<AppliedPlan> {
 		roundCompleted = plan.roundId
 	}
 
-	if (!plan.advance) return { eliminated, roundCompleted, advanced: false, openRoundId: null }
+	// Turbo never advances, so a rollover's round and an advancement's can't both
+	// be waiting: whichever exists is the one to open.
+	if (!plan.advance)
+		return { eliminated, roundCompleted, advanced: false, openRoundId: completionOpenRoundId }
 	const advance = await advanceGame(tx, plan.gameId)
 	return {
 		eliminated,

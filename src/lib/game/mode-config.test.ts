@@ -9,7 +9,7 @@ import { MODE_CONFIG_DEFAULTS, resolveModeConfig, type StoredModeConfig } from '
  */
 const DEFAULTS_TABLE: Array<{ mode: GameMode; expected: ReturnType<typeof resolveModeConfig> }> = [
 	{ mode: 'classic', expected: { mode: 'classic', allowRebuys: false } },
-	{ mode: 'turbo', expected: { mode: 'turbo', numberOfPicks: 10 } },
+	{ mode: 'turbo', expected: { mode: 'turbo', numberOfPicks: 10, rollover: false } },
 	{ mode: 'cup', expected: { mode: 'cup', numberOfPicks: 10, startingLives: 0 } },
 ]
 
@@ -53,7 +53,11 @@ describe('resolveModeConfig — stored values', () => {
 		expect(resolveModeConfig({ gameMode: 'turbo', modeConfig: { numberOfPicks: 5 } })).toEqual({
 			mode: 'turbo',
 			numberOfPicks: 5,
+			rollover: false,
 		})
+		expect(
+			resolveModeConfig({ gameMode: 'turbo', modeConfig: { numberOfPicks: 5, rollover: true } }),
+		).toEqual({ mode: 'turbo', numberOfPicks: 5, rollover: true })
 		expect(
 			resolveModeConfig({
 				gameMode: 'cup',

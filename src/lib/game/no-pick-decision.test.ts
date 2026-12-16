@@ -80,7 +80,10 @@ const OUTCOME_TABLE: Array<{
 	{
 		name: '6. turbo/cup → eliminate and refund, whatever the round',
 		given: {
-			game: { startingRoundId: 'r1', modeConfig: { mode: 'turbo', numberOfPicks: 10 } },
+			game: {
+				startingRoundId: 'r1',
+				modeConfig: { mode: 'turbo', numberOfPicks: 10, rollover: false },
+			},
 			roundId: 'r1',
 		},
 		expected: { kind: 'eliminate', reason: 'no_pick_no_fallback', refund: true },

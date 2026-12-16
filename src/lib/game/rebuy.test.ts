@@ -24,7 +24,9 @@ describe('isRebuyEligible', () => {
 	})
 
 	it('false when the mode is not classic', () => {
-		expect(isRebuyEligible(base({ modeConfig: { mode: 'turbo', numberOfPicks: 10 } }))).toBe(false)
+		expect(
+			isRebuyEligible(base({ modeConfig: { mode: 'turbo', numberOfPicks: 10, rollover: false } })),
+		).toBe(false)
 	})
 
 	it('false when allowRebuys is not true', () => {

@@ -27,8 +27,9 @@
  * (`settlement-plan.ts`), beside settlement's one mode dispatch.
  */
 
-import { eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import type { db } from '@/lib/db'
+import { isAdminRemoved } from '@/lib/game/elimination'
 import { generateInviteCode } from '@/lib/game/invite-code'
 import { game, gamePlayer } from '@/lib/schema/game'
 import { payment } from '@/lib/schema/payment'
@@ -87,9 +88,11 @@ export async function loadRolloverChainIds(conn: Queryable, gameId: string): Pro
 	while (current !== null && !seen.has(current)) {
 		seen.add(current)
 		chain.push(current)
-		const row = await conn.query.game.findFirst({
+		// Annotated rather than inferred: the column is a self-reference, so letting
+		// the row's type fall out of the query it feeds back into is circular.
+		const row: RolloverChainRow | undefined = await conn.query.game.findFirst({
 			where: eq(game.id, current),
-			columns: { rolledOverFromGameId: true },
+			columns: { id: true, rolledOverFromGameId: true },
 		})
 		current = row?.rolledOverFromGameId ?? null
 	}
@@ -124,6 +127,44 @@ export function resolveJoinEntryFee(input: {
 	// Pence, like every other money sum in this codebase: pounds as floats drift.
 	const pence = Math.round(Number.parseFloat(input.entryFee) * 100) * input.chainLength
 	return (pence / 100).toFixed(2)
+}
+
+/**
+ * {@link resolveJoinEntryFee} against the database: what *this* viewer pays to
+ * enter *this* game.
+ *
+ * Both the join route (which writes the payment row) and the invite page (which
+ * quotes the price above the button) read it, so a catch-up fee can't be charged
+ * at one figure and advertised at another.
+ *
+ * A game that was never rolled into is a one-element chain and costs its own
+ * entry fee, so the two queries below never run for one — which is every game
+ * but a Lightning follow-up.
+ *
+ * An **admin-removed** row in an earlier leg is not a continuing player: removal
+ * refunds the entry and drops the player from every surface of that game, so
+ * re-entering later is a fresh buy-in to a pot their money is no longer in.
+ */
+export async function loadJoinEntryFee(
+	conn: Queryable,
+	gameRow: { id: string; entryFee: string | null; rolledOverFromGameId: string | null },
+	userId: string,
+): Promise<string | null> {
+	if (!gameRow.entryFee || gameRow.rolledOverFromGameId === null) return gameRow.entryFee
+	const chain = await loadRolloverChainIds(conn, gameRow.id)
+	const earlierLegs = chain.filter((id) => id !== gameRow.id)
+	const earlierRows =
+		earlierLegs.length === 0
+			? []
+			: await conn.query.gamePlayer.findMany({
+					where: and(inArray(gamePlayer.gameId, earlierLegs), eq(gamePlayer.userId, userId)),
+					columns: { eliminatedReason: true },
+				})
+	return resolveJoinEntryFee({
+		entryFee: gameRow.entryFee,
+		chainLength: chain.length,
+		continuing: earlierRows.some((row) => !isAdminRemoved(row)),
+	})
 }
 
 /**
