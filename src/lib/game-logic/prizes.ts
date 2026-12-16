@@ -19,21 +19,35 @@ export interface PotBreakdown {
  * i.e. the multiplier for the target pot (target = entryFee × entryCount).
  *
  * Each player owes their original entry, plus one more per rebuy. A rebuy is an
- * extra non-refunded payment row, so a player's owed entries = max(1, their
- * non-refunded rows) — `max(1, …)` covers players with no payment row yet (they
- * still owe the original). Refunded rows (e.g. admin-removed players) don't
- * count. Using distinct player count instead would undercount rebuys.
+ * extra payment row that is neither refunded nor waived, so a player's owed
+ * entries = max(floor, their chargeable rows) — the floor covers players with no
+ * payment row yet (they still owe the original). Refunded rows (e.g.
+ * admin-removed players) don't count. Using distinct player count instead would
+ * undercount rebuys.
+ *
+ * A **waived** row is a free entry — the Lightning rollover's reward for tying
+ * on the longest streak (#283). It is an entry in the field that will never put
+ * money in the pot, so it is out of the multiplier altogether *and* it drops the
+ * floor to nought: a player holding one owes nothing for it, where the floor
+ * would otherwise bill them for an entry nobody is ever going to collect.
  */
 export function expectedEntryCount(
 	playerUserIds: string[],
 	payments: { userId: string; status: string }[],
 ): number {
 	return playerUserIds.reduce((sum, uid) => {
-		const owed = payments.filter((p) => p.userId === uid && p.status !== 'refunded').length
-		return sum + Math.max(1, owed)
+		const rows = payments.filter((p) => p.userId === uid)
+		const chargeable = rows.filter((p) => p.status !== 'refunded' && p.status !== 'waived').length
+		const floor = rows.some((p) => p.status === 'waived') ? 0 : 1
+		return sum + Math.max(floor, chargeable)
 	}, 0)
 }
 
+/**
+ * What the pot holds. `waived` rows are deliberately absent from every branch:
+ * a free entry is a player in the field, not money in the pot, so it is neither
+ * confirmed, pending nor refunded (#283).
+ */
 export function calculatePot(payments: PaymentLike[]): PotBreakdown {
 	let paid = 0
 	let claimed = 0

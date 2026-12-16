@@ -4,11 +4,18 @@ import { game } from './game'
 
 // -- Enums --
 
+// `waived` is an entry nobody paid for and nobody owes: the free entry a
+// Lightning rollover hands the players who tied for the longest streak (#283).
+// It is money *in* the game's field but never money in the pot, so it counts as
+// settled wherever "does this player still owe an entry?" is asked
+// (`expectedEntryCount`) and contributes nothing wherever money is added up
+// (`calculatePot`, the `/me` money section's stake).
 export const paymentStatusEnum = pgEnum('payment_status', [
 	'pending',
 	'claimed',
 	'paid',
 	'refunded',
+	'waived',
 ])
 
 // `manual` is the only method: the app points at a payment link, it never moves

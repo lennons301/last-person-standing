@@ -37,6 +37,18 @@ export function classicTiebreaker(players: ClassicTiebreakerInput[]): string[] {
 	return top.map((p) => p.gamePlayerId)
 }
 
+/**
+ * Who led on streak alone, before goals are looked at — the first half of
+ * {@link turboTiebreaker}, named so a caller can ask for it.
+ *
+ * Lightning rollover is that caller: a streak-level tie **replaces** the goals
+ * tiebreak rather than consulting its result, so it needs the step before it
+ * rather than the verdict after it (#283).
+ */
+export function turboStreakLeaders(players: TurboTiebreakerInput[]): string[] {
+	return maxBy(players, (p) => p.streak).map((p) => p.gamePlayerId)
+}
+
 export function turboTiebreaker(players: TurboTiebreakerInput[]): string[] {
 	const topStreak = maxBy(players, (p) => p.streak)
 	if (topStreak.length <= 1) return topStreak.map((p) => p.gamePlayerId)

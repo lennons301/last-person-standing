@@ -223,10 +223,14 @@ async function gatherSettlementFacts(
 			where: eq(gamePlayer.gameId, g.id),
 			with: { eliminatedRound: true },
 		}),
+		// The next gameweek. Classic reads only whether it exists; a Lightning
+		// rollover also needs it to be playable, which is why the fixtures and the
+		// deadline come back with it.
 		db.query.round.findFirst({
 			where: and(eq(round.competitionId, g.competitionId), gt(round.number, fx.round.number)),
 			orderBy: [asc(round.number)],
-			columns: { id: true },
+			columns: { id: true, deadline: true },
+			with: { fixtures: { columns: { id: true } } },
 		}),
 	])
 
@@ -301,7 +305,13 @@ async function gatherSettlementFacts(
 			livesRemaining: p.livesRemaining,
 		})),
 		gamePicks,
-		hasNextRound: nextRound != null,
+		nextRound: nextRound
+			? {
+					id: nextRound.id,
+					hasFixtures: nextRound.fixtures.length > 0,
+					deadlinePassed: nextRound.deadline != null && nextRound.deadline <= new Date(),
+				}
+			: null,
 		competitionRounds: competitionRounds.map((r) => ({
 			id: r.id,
 			number: r.number,

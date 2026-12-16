@@ -1,0 +1,235 @@
+/**
+ * Lightning (turbo) rollover: what happens when a turbo game ends on a streak
+ * nobody won outright.
+ *
+ * With `modeConfig.rollover` on, a streak-level tie **replaces** the goals
+ * tiebreak rather than layering on it — any two players level on the longest
+ * streak leaves the game unresolved, so it completes with no winner, no payout,
+ * and its pot carries into a follow-up game on the next gameweek. A total
+ * wipeout carries forward the same way, with one difference: nobody tied for
+ * best, so nobody gets a free entry.
+ *
+ * Three things this module owns, and the rest of the codebase reads them from
+ * here:
+ *
+ * 1. **The chain.** Games stay separate rows linked by
+ *    `game.rolled_over_from_game_id`, so "how many games is this pot now made
+ *    of?" is a walk back along that column — {@link rolloverChainIds} for the
+ *    pure walk (which terminates on a cycle rather than hanging) and
+ *    {@link loadRolloverChainIds} for the database one.
+ * 2. **The catch-up entry fee.** A player who wasn't in the chain buys into an
+ *    accumulated pot, so they pay the original fee × the chain's length rather
+ *    than one gameweek's worth of it ({@link resolveJoinEntryFee}).
+ * 3. **The follow-up game itself**, created at settlement time inside the same
+ *    transaction that completes its parent ({@link createRolloverGame}).
+ *
+ * The decision to roll over is not here: it is `planTurboRollover`
+ * (`settlement-plan.ts`), beside settlement's one mode dispatch.
+ */
+
+import { eq, inArray } from 'drizzle-orm'
+import type { db } from '@/lib/db'
+import { generateInviteCode } from '@/lib/game/invite-code'
+import { game, gamePlayer } from '@/lib/schema/game'
+import { payment } from '@/lib/schema/payment'
+
+/** A transaction handle, as drizzle hands one to `db.transaction`'s callback. */
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+/** Either a connection or a transaction — the chain walk needs no more. */
+type Queryable = Pick<Tx, 'query'>
+
+/** What the chain walk reads off a game row. */
+export interface RolloverChainRow {
+	id: string
+	rolledOverFromGameId: string | null
+}
+
+/**
+ * Every game whose entries make up this game's pot, oldest first and this game
+ * last.
+ *
+ * A game in no chain answers with itself alone, which is what keeps every
+ * money-reading caller able to ask unconditionally: a one-element chain gives
+ * the figures the caller had before rollover existed.
+ *
+ * The walk is bounded by a seen-set rather than by a hop limit. The column is a
+ * self-reference written once at creation, so a cycle should be impossible — but
+ * "should be impossible" is not a reason to hand a production settlement path a
+ * loop it can hang in, and the chain is uncapped by design (a second tie rolls
+ * again), so there is no natural depth to stop at either.
+ */
+export function rolloverChainIds(rows: RolloverChainRow[], gameId: string): string[] {
+	const byId = new Map(rows.map((row) => [row.id, row] as const))
+	const chain: string[] = []
+	const seen = new Set<string>()
+	let current: string | null = gameId
+	while (current !== null && !seen.has(current)) {
+		seen.add(current)
+		chain.push(current)
+		current = byId.get(current)?.rolledOverFromGameId ?? null
+	}
+	return chain.reverse()
+}
+
+/**
+ * The same walk against the database, one indexed lookup per link. Used by the
+ * join route (to price a catch-up entry), by `applyAutoCompletion` (to pay out
+ * the accumulated pot) and by the game page's read (to show it).
+ *
+ * The seen-set is the same guard as the pure walk's, for the same reason: this
+ * one runs inside a settlement transaction.
+ */
+export async function loadRolloverChainIds(conn: Queryable, gameId: string): Promise<string[]> {
+	const chain: string[] = []
+	const seen = new Set<string>()
+	let current: string | null = gameId
+	while (current !== null && !seen.has(current)) {
+		seen.add(current)
+		chain.push(current)
+		const row = await conn.query.game.findFirst({
+			where: eq(game.id, current),
+			columns: { rolledOverFromGameId: true },
+		})
+		current = row?.rolledOverFromGameId ?? null
+	}
+	return chain.reverse()
+}
+
+/**
+ * What one entry into this game costs.
+ *
+ * A **continuing** player — anyone who already has a `game_player` row
+ * somewhere in the chain — pays the game's own entry fee, exactly as they paid
+ * it for the gameweek that tied. There is no new mechanism for them: they join
+ * through the ordinary flow and pay the ordinary fee.
+ *
+ * A **new joiner** is buying into a pot several gameweeks of entries have
+ * already been paid into, so one fee would buy them equal equity for a fraction
+ * of the stake. They pay the original fee × the number of games the chain holds
+ * so far, this one included — two games in, twice the fee.
+ *
+ * A free game stays free whichever side of that the joiner is on: `null` × 2 is
+ * still nothing to pay.
+ */
+export function resolveJoinEntryFee(input: {
+	entryFee: string | null
+	/** How many games the chain holds, this one included. 1 for an unlinked game. */
+	chainLength: number
+	/** Does this player already hold a row somewhere in the chain? */
+	continuing: boolean
+}): string | null {
+	if (!input.entryFee) return null
+	if (input.continuing || input.chainLength <= 1) return input.entryFee
+	// Pence, like every other money sum in this codebase: pounds as floats drift.
+	const pence = Math.round(Number.parseFloat(input.entryFee) * 100) * input.chainLength
+	return (pence / 100).toFixed(2)
+}
+
+/**
+ * What to call the follow-up game. The chain reads as one contest played out
+ * over several gameweeks, so the name says which leg this is rather than
+ * inventing a second name for the same game.
+ *
+ * `chainLength` is the length *including* the game being named, so the first
+ * follow-up is leg 2.
+ */
+export function rolloverGameName(parentName: string, chainLength: number): string {
+	// Strip a leg suffix this function put there, so a third leg isn't
+	// "Name (leg 2) (leg 3)".
+	const base = parentName.replace(/ \(leg \d+\)$/, '')
+	return `${base} (leg ${chainLength})`
+}
+
+/** What settlement hands {@link createRolloverGame}. */
+export interface RolloverRequest {
+	/** The gameweek the follow-up game is played on. */
+	nextRoundId: string
+	/**
+	 * The `game_player` ids of the players who tied on the longest streak — the
+	 * ones whose entry into the follow-up game is free. Empty on a total wipeout:
+	 * the pot still rolls, but nobody tied for best, so nobody has earned one.
+	 */
+	freeEntryGamePlayerIds: string[]
+}
+
+export interface CreatedRolloverGame {
+	gameId: string
+	/** The round the new game sits on, for the caller to open outside its transaction. */
+	roundId: string
+}
+
+/**
+ * Create the follow-up game, in the caller's transaction, beside the parent's
+ * completion.
+ *
+ * Everything that makes the game the same contest is inherited unchanged —
+ * competition, entry fee, player cap, `numberOfPicks`, visibility — and
+ * `rollover` is carried as `true` so a second tie rolls again (the chain has no
+ * cap). `rolled_over_from_game_id` is the link back; `starting_round_id` and
+ * `current_round_id` are both the next gameweek, exactly as the create-game
+ * route writes them, so every starting-round rule and `evaluateJoinability`
+ * read the new game the same way they read a hand-created one.
+ *
+ * The tied players are entered with a `waived` payment row apiece: an entry in
+ * the field that will never be money in the pot. Everybody else — the players
+ * whose streak fell short — joins through the ordinary flow and pays the
+ * ordinary fee, which is why nothing here adds them.
+ */
+export async function createRolloverGame(
+	tx: Tx,
+	parentGameId: string,
+	request: RolloverRequest,
+): Promise<CreatedRolloverGame | null> {
+	const parent = await tx.query.game.findFirst({ where: eq(game.id, parentGameId) })
+	if (!parent) return null
+
+	const chainLength = (await loadRolloverChainIds(tx, parentGameId)).length + 1
+
+	const [created] = await tx
+		.insert(game)
+		.values({
+			name: rolloverGameName(parent.name, chainLength),
+			createdBy: parent.createdBy,
+			competitionId: parent.competitionId,
+			gameMode: 'turbo',
+			visibility: parent.visibility,
+			modeConfig: {
+				numberOfPicks: parent.modeConfig?.numberOfPicks,
+				rollover: true,
+			},
+			entryFee: parent.entryFee,
+			maxPlayers: parent.maxPlayers,
+			inviteCode: generateInviteCode(),
+			status: 'active',
+			currentRoundId: request.nextRoundId,
+			startingRoundId: request.nextRoundId,
+			rolledOverFromGameId: parent.id,
+		})
+		.returning()
+
+	if (request.freeEntryGamePlayerIds.length > 0) {
+		const tied = await tx.query.gamePlayer.findMany({
+			where: inArray(gamePlayer.id, request.freeEntryGamePlayerIds),
+			columns: { userId: true },
+		})
+		const userIds = Array.from(new Set(tied.map((row) => row.userId)))
+		if (userIds.length > 0) {
+			await tx
+				.insert(gamePlayer)
+				.values(userIds.map((userId) => ({ gameId: created.id, userId, livesRemaining: 0 })))
+			await tx.insert(payment).values(
+				userIds.map((userId) => ({
+					gameId: created.id,
+					userId,
+					// What the free entry was worth, so the payments panel can say so.
+					// It is never added into a pot: `calculatePot` has no `waived` branch.
+					amount: parent.entryFee ?? '0.00',
+					status: 'waived' as const,
+				})),
+			)
+		}
+	}
+
+	return { gameId: created.id, roundId: request.nextRoundId }
+}

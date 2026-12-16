@@ -20,9 +20,11 @@ import {
 	checkClassicCompletion,
 	checkCupCompletion,
 	checkTurboCompletion,
+	type TurboCompletionResult,
 } from './completion'
 import { eliminationUpdate, isAdminRemoved } from './elimination'
 import type { ModeConfig } from './mode-config'
+import type { RolloverRequest } from './rollover'
 
 /**
  * What a fixture reaching a terminal state does to one game, decided before
@@ -120,6 +122,27 @@ export interface SettlementGamePick {
 	fixture: { homeTeamId: string; homeScore: number | null; awayScore: number | null } | null
 }
 
+/**
+ * The round after the one that just settled.
+ *
+ * Classic reads only whether it exists — "we've run out of rounds" is what ends
+ * a classic game. A Lightning rollover needs more: the follow-up game it creates
+ * has to be *playable*, so a next gameweek with no fixtures published yet (a WC
+ * knockout pre-draw) or one whose own deadline has already gone is no use to it
+ * and the game falls back to today's tiebreak instead.
+ *
+ * `deadlinePassed` is a fact read at gather time, like `fixture.status` beside
+ * it, rather than a clock the rules hold: nothing in `deriveSettlement` knows
+ * what time it is.
+ */
+export interface SettlementNextRound {
+	id: string
+	/** Are there fixtures to pick from yet? */
+	hasFixtures: boolean
+	/** Has its deadline gone? A round carrying no deadline reads as false. */
+	deadlinePassed: boolean
+}
+
 /** A round of the competition, as the World Cup auto-elim walks the bracket. */
 export interface SettlementCompetitionRound {
 	id: string
@@ -169,8 +192,8 @@ export interface SettlementFacts {
 	players: SettlementPlayer[]
 	/** Every pick of the game, any round. */
 	gamePicks: SettlementGamePick[]
-	/** Does the competition hold a round after the settling one? */
-	hasNextRound: boolean
+	/** The round the competition holds after the settling one, if it holds one. */
+	nextRound: SettlementNextRound | null
 	/** The competition's rounds and fixtures. Empty outside `group_knockout`. */
 	competitionRounds: SettlementCompetitionRound[]
 }
@@ -240,6 +263,13 @@ export interface SettlementPlan {
 	 * `applyAutoCompletion`. Null when this mode and state say not to look yet.
 	 */
 	completion: CompletionCheckResult | null
+	/**
+	 * Carry this game's pot into an automatically-created follow-up game on the
+	 * next gameweek instead of paying it out — Lightning rollover (#283). Set
+	 * only by the turbo arm, and only with the setting on; null everywhere else,
+	 * which is what keeps every other mode's plan exactly what it was.
+	 */
+	rollover: RolloverRequest | null
 	/** Report the game as completed in the settle result. */
 	gameCompleted: boolean
 	/** Mark the settling round `completed`. */
@@ -266,6 +296,7 @@ function emptyPlan(facts: SettlementFacts): SettlementPlan {
 		roundSettled: false,
 		voidRound: false,
 		completion: null,
+		rollover: null,
 		gameCompleted: false,
 		completeRound: false,
 		advance: false,
@@ -357,7 +388,7 @@ export function deriveSettlement(facts: SettlementFacts): SettlementPlan {
 		case 'classic':
 			return deriveClassic(facts)
 		case 'turbo':
-			return deriveTurbo(facts)
+			return deriveTurbo(facts, config)
 		case 'cup':
 			return deriveCup(facts, config.startingLives)
 	}
@@ -458,7 +489,7 @@ function deriveClassic(facts: SettlementFacts): SettlementPlan {
 		),
 		completedRoundId: facts.round.id,
 		roundFullySettled: plan.roundSettled,
-		hasNextRound: facts.hasNextRound,
+		hasNextRound: facts.nextRound != null,
 	})
 	if (completion.completed) {
 		plan.completion = completion
@@ -525,7 +556,40 @@ function deriveWcAutoElims(facts: SettlementFacts, players: SettlementPlayer[]):
 
 /* ── turbo ─────────────────────────────────────────────────────────────── */
 
-function deriveTurbo(facts: SettlementFacts): SettlementPlan {
+/**
+ * Does this turbo verdict carry the pot forward instead of paying it out?
+ *
+ * With `rollover` on, a streak-level tie **replaces** the goals tiebreak rather
+ * than layering on it: two players level on the longest streak is an unresolved
+ * game whatever the goals said, so `winnerPlayerIds` is never consulted here —
+ * `streakLeaders` is the figure from before that step, which is the whole reason
+ * `checkTurboCompletion` reports it.
+ *
+ * A **total wipeout** carries forward the same way, with one difference: nobody
+ * tied for best, so nobody has earned a free entry into the follow-up game.
+ *
+ * Rollover is "when possible", not a guarantee. With no playable next gameweek —
+ * the season is over, the bracket isn't drawn, or the next deadline has already
+ * gone — this returns null and the game settles exactly as it did before #283:
+ * goals tiebreak, then a split pot, or a full refund on a wipeout.
+ */
+export function planTurboRollover(
+	config: { rollover: boolean },
+	completion: TurboCompletionResult,
+	nextRound: SettlementNextRound | null,
+): RolloverRequest | null {
+	if (!config.rollover) return null
+	if (!nextRound || !nextRound.hasFixtures || nextRound.deadlinePassed) return null
+	// A total wipeout: the pot rolls, the free entries don't.
+	if (completion.refund) return { nextRoundId: nextRound.id, freeEntryGamePlayerIds: [] }
+	if (completion.streakLeaders.length < 2) return null
+	return { nextRoundId: nextRound.id, freeEntryGamePlayerIds: completion.streakLeaders }
+}
+
+function deriveTurbo(
+	facts: SettlementFacts,
+	config: Extract<ModeConfig, { mode: 'turbo' }>,
+): SettlementPlan {
 	const plan = emptyPlan(facts)
 	voidPendingFixturePicks(facts, plan)
 
@@ -560,7 +624,7 @@ function deriveTurbo(facts: SettlementFacts): SettlementPlan {
 	}
 	plan.roundSettled = true
 
-	plan.completion = checkTurboCompletion(
+	const completion = checkTurboCompletion(
 		facts.players
 			.filter((p) => p.status === 'alive')
 			.map((p) => ({
@@ -579,6 +643,16 @@ function deriveTurbo(facts: SettlementFacts): SettlementPlan {
 					})),
 			})),
 	)
+
+	const rollover = planTurboRollover(config, completion, facts.nextRound)
+	plan.rollover = rollover
+	// A rolled-over game is completed with nobody crowned and nothing refunded:
+	// the pot is not this game's to pay out any more. The verdict below replaces
+	// the tiebreak's wholesale rather than sitting beside it, so no caller can
+	// read a winner off a game that didn't resolve one.
+	plan.completion = rollover
+		? { completed: true, winnerPlayerIds: [], reason: 'turbo-rolled-over' }
+		: completion
 	plan.gameCompleted = true
 	// Mark the round complete; turbo doesn't advance (single-round mode).
 	plan.completeRound = true

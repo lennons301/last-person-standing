@@ -1,5 +1,6 @@
 import { relations, sql } from 'drizzle-orm'
 import {
+	type AnyPgColumn,
 	boolean,
 	integer,
 	jsonb,
@@ -72,6 +73,11 @@ export type StoredModeConfig = {
 	numberOfPicks?: number
 	/** Classic only. Whether a starting-round exit can be bought back from. */
 	allowRebuys?: boolean
+	/**
+	 * Turbo only. Whether a tied streak carries the pot into an automatically
+	 * created follow-up game next gameweek instead of ending the game (#283).
+	 */
+	rollover?: boolean
 }
 
 export const pickResultEnum = pgEnum('pick_result', [
@@ -116,6 +122,14 @@ export const game = pgTable('game', {
 	// grid's marker) keys off this rather than `round.number === 1`. Nullable
 	// only for rows written before it existed; the migration backfills them.
 	startingRoundId: uuid('starting_round_id').references(() => round.id),
+	// The game whose pot rolled forward into this one — a Lightning (turbo)
+	// rollover's one link, written once when settlement creates the follow-up
+	// game and never moved (#283). Same shape as `starting_round_id`: a
+	// self-reference that records where this game came from, so the chain can be
+	// walked back to count its links (the catch-up entry fee a new joiner pays)
+	// and to add its pots up (the accumulated pot the eventual winner takes).
+	// Null for every game that started on its own entries, which is most of them.
+	rolledOverFromGameId: uuid('rolled_over_from_game_id').references((): AnyPgColumn => game.id),
 	createdAt: timestamp('created_at').defaultNow().notNull(),
 })
 

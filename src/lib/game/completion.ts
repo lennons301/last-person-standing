@@ -2,6 +2,7 @@ import {
 	classicTiebreaker,
 	cupTiebreaker,
 	resolveWipeout,
+	turboStreakLeaders,
 	turboTiebreaker,
 	type WipeoutPlayerInput,
 } from '@/lib/game-logic/auto-complete-tiebreakers'
@@ -23,6 +24,13 @@ export type CompletionReason =
 	| 'rounds-exhausted'
 	| 'turbo-single-round'
 	| 'turbo-total-wipeout'
+	/**
+	 * Lightning rollover: the game ended with nobody resolved as its winner, so
+	 * it completes with no payout and its pot carries into the follow-up game
+	 * (#283). Reached from a streak-level tie or from a total wipeout alike —
+	 * which of the two it was is `freeEntryGamePlayerIds` on the plan's rollover.
+	 */
+	| 'turbo-rolled-over'
 	| 'cup-longest-streak'
 	| 'cup-total-wipeout'
 
@@ -126,16 +134,43 @@ export function checkClassicCompletion(input: ClassicCompletionInput): Completio
 /* ────────────────────────────────────────────────────────────────────── */
 
 /**
+ * Turbo's verdict, with the step *before* the goals tiebreak exposed.
+ *
+ * `streakLeaders` is who was level on the longest rebased streak, which is a
+ * different question from who won: the goals tiebreak usually separates them,
+ * and `winnerPlayerIds` is its answer. Lightning rollover needs the earlier
+ * figure because it **replaces** that tiebreak rather than consulting its result
+ * — any streak-level tie rolls the pot forward, however the goals fell (#283).
+ */
+export interface TurboCompletionResult extends CompletionCheckResult {
+	/**
+	 * Players tied on the longest streak, before goals are looked at. One
+	 * element when the streak alone decided it; empty on a total wipeout (no
+	 * streak to lead) and on a game with no players at all.
+	 */
+	streakLeaders: string[]
+}
+
+/**
  * Turbo is a SINGLE round decided by the longest streak of correct predictions.
  * The wipeout rule (see `resolveWipeout`) skips any leading ranks that were a
  * universal loss, then crowns the longest rebased streak (tiebreak: goals — no
  * lives in turbo). A total wipeout (no player got a single pick right anywhere)
  * refunds everyone with no winner. The caller only invokes this once the round
  * is fully settled.
+ *
+ * Mode-agnostic by design: it knows nothing about `ModeConfig`, so it has no
+ * opinion on whether a tie it reports should roll the pot forward. That branch
+ * is `planTurboRollover` (`settlement-plan.ts`), beside the one mode dispatch.
  */
-export function checkTurboCompletion(players: WipeoutPlayerInput[]): CompletionCheckResult {
+export function checkTurboCompletion(players: WipeoutPlayerInput[]): TurboCompletionResult {
 	if (players.length === 0) {
-		return { completed: true, winnerPlayerIds: [], reason: 'turbo-single-round' }
+		return {
+			completed: true,
+			winnerPlayerIds: [],
+			reason: 'turbo-single-round',
+			streakLeaders: [],
+		}
 	}
 	const outcome = resolveWipeout(players)
 	if (outcome.totalWipeout) {
@@ -144,16 +179,20 @@ export function checkTurboCompletion(players: WipeoutPlayerInput[]): CompletionC
 			winnerPlayerIds: [],
 			reason: 'turbo-total-wipeout',
 			refund: true,
+			streakLeaders: [],
 		}
 	}
-	const winners = turboTiebreaker(
-		outcome.scores.map((s) => ({
-			gamePlayerId: s.gamePlayerId,
-			streak: s.streak,
-			goalsInStreak: s.goalsInStreak,
-		})),
-	)
-	return { completed: true, winnerPlayerIds: winners, reason: 'turbo-single-round' }
+	const scores = outcome.scores.map((s) => ({
+		gamePlayerId: s.gamePlayerId,
+		streak: s.streak,
+		goalsInStreak: s.goalsInStreak,
+	}))
+	// Two halves of one tiebreak, both read from the module that owns it: who led
+	// on streak, and who won once goals separated them. A rollover reads the first
+	// and never the second.
+	const streakLeaders = turboStreakLeaders(scores)
+	const winners = turboTiebreaker(scores)
+	return { completed: true, winnerPlayerIds: winners, reason: 'turbo-single-round', streakLeaders }
 }
 
 /* ────────────────────────────────────────────────────────────────────── */

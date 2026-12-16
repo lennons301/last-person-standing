@@ -17,7 +17,7 @@ export type { StoredModeConfig }
  */
 export type ModeConfig =
 	| { mode: 'classic'; allowRebuys: boolean }
-	| { mode: 'turbo'; numberOfPicks: number }
+	| { mode: 'turbo'; numberOfPicks: number; rollover: boolean }
 	| { mode: 'cup'; numberOfPicks: number; startingLives: number }
 
 /**
@@ -33,11 +33,14 @@ export type ModeConfig =
  *   documented before this module existed.
  * - `startingLives: 0` — lives are earned by underdog picks in cup, not handed
  *   out. Settlement has always read it this way; every other reader now agrees.
+ * - `rollover: false` — a turbo game that never said it rolls over doesn't: a
+ *   tied streak is split by goals and then by the pot, exactly as before #283.
  */
 export const MODE_CONFIG_DEFAULTS = {
 	allowRebuys: false,
 	numberOfPicks: 10,
 	startingLives: 0,
+	rollover: false,
 } as const
 
 /**
@@ -49,9 +52,10 @@ export const MODE_CONFIG_DEFAULTS = {
  * the game page — goes through this rather than casting the column to whatever
  * partial shape it happens to want.
  *
- * `allowRebuys` is read as `=== true` rather than `?? false`: the column is
- * jsonb, so a row written before the field was typed can hold anything, and
- * only an explicit `true` should open a rebuy window.
+ * `allowRebuys` and `rollover` are read as `=== true` rather than `?? false`:
+ * the column is jsonb, so a row written before the field was typed can hold
+ * anything, and only an explicit `true` should open a rebuy window or carry a
+ * pot into a follow-up game.
  */
 export function resolveModeConfig(game: {
 	gameMode: GameMode
@@ -65,6 +69,7 @@ export function resolveModeConfig(game: {
 			return {
 				mode: 'turbo',
 				numberOfPicks: stored.numberOfPicks ?? MODE_CONFIG_DEFAULTS.numberOfPicks,
+				rollover: stored.rollover === true,
 			}
 		case 'cup':
 			return {
