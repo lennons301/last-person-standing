@@ -41,7 +41,7 @@ describe('share/shared', () => {
 		expect((el.props as { style: { width: string } }).style.width).toBe('1080px')
 	})
 
-	it('modeLabel capitalises correctly', () => {
+	it('modeLabel returns each mode its player-facing name', () => {
 		expect(modeLabel('classic')).toBe('Classic')
 		expect(modeLabel('cup')).toBe('Cup')
 		expect(modeLabel('turbo')).toBe('Lightning')
