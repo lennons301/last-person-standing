@@ -53,7 +53,12 @@ export interface AdminPaymentRow {
 	userId: string
 	userName: string
 	amount: string
-	status: 'pending' | 'claimed' | 'paid' | 'refunded' | 'unpaid'
+	/**
+	 * `payment.status`, plus `'unpaid'` for the synthetic rows above. `waived` is
+	 * the Lightning rollover's free entry (#283) — a settled row the panel offers
+	 * no money action on, since there is no money to take or give back.
+	 */
+	status: 'pending' | 'claimed' | 'paid' | 'refunded' | 'waived' | 'unpaid'
 	isRebuy: boolean
 	isRebuyEligible: boolean
 	/**
@@ -109,7 +114,11 @@ export interface GameDetail {
 	creatorPaymentHandle: string | null
 	myPayment: {
 		id: string
-		status: 'pending' | 'claimed' | 'paid' | 'refunded'
+		/**
+		 * `payment.status`. `waived` is a free entry the player owes nothing on, so
+		 * the page must not put a settle-up notice on it (#283).
+		 */
+		status: 'pending' | 'claimed' | 'paid' | 'refunded' | 'waived'
 		amount: string
 	} | null
 	/** Only set for the creator — the payments panel is theirs. */
@@ -290,7 +299,7 @@ export async function getGameDetail(gameId: string, userId: string): Promise<Gam
 	const myPayment = myPaymentRows[0]
 		? {
 				id: myPaymentRows[0].id,
-				status: myPaymentRows[0].status as 'pending' | 'claimed' | 'paid' | 'refunded',
+				status: myPaymentRows[0].status as 'pending' | 'claimed' | 'paid' | 'refunded' | 'waived',
 				amount: myPaymentRows[0].amount,
 			}
 		: null
@@ -304,7 +313,7 @@ export async function getGameDetail(gameId: string, userId: string): Promise<Gam
 			userId: uid,
 			userName: userNames.get(uid) ?? 'Player',
 			amount: row.amount,
-			status: row.status as 'pending' | 'claimed' | 'paid' | 'refunded',
+			status: row.status as 'pending' | 'claimed' | 'paid' | 'refunded' | 'waived',
 			isRebuy: idx > 0,
 			isRebuyEligible: idx === 0 ? (eligibilityByUser.get(uid) ?? false) : false,
 			canReinstate: idx === 0 ? (reinstatableByUser.get(uid) ?? false) : false,

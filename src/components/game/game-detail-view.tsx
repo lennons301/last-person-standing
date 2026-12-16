@@ -108,6 +108,14 @@ interface GameDetailViewProps {
 	roundSummary?: { view: RoundSummaryView; text: string } | null
 }
 
+/**
+ * Payment statuses the viewer owes nothing on, so no settle-up notice is put in
+ * front of them. `waived` is the Lightning rollover's free entry for tying on the
+ * longest streak (#283) — settled by construction, since there was never any
+ * money to take; billing its holder would charge them for their own prize.
+ */
+const SETTLED_PAYMENTS: PaymentStatus[] = ['paid', 'refunded', 'waived']
+
 export function GameDetailView({
 	game,
 	view,
@@ -175,9 +183,7 @@ export function GameDetailView({
 	// The viewer's own outstanding entry money. It rides the stat line as a quiet
 	// aside rather than a band of its own — see `SettleUpNotice`.
 	const owed =
-		game.myPayment && game.myPayment.status !== 'paid' && game.myPayment.status !== 'refunded'
-			? game.myPayment
-			: null
+		game.myPayment && !SETTLED_PAYMENTS.includes(game.myPayment.status) ? game.myPayment : null
 
 	return (
 		<LiveProvider gameId={game.id}>

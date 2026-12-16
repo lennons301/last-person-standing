@@ -218,6 +218,18 @@ describe('GameDetailView management fold', () => {
 		expect(statLine?.contains(notice)).toBe(true)
 	})
 
+	it('never bills a waived entry — it is the prize, not a balance (#283)', () => {
+		render(
+			<GameDetailView
+				game={game({ myPayment: { id: 'pay1', status: 'waived', amount: '10.00' } })}
+				view={view}
+				pickSection={null}
+			/>,
+		)
+
+		expect(screen.queryByRole('button', { name: /unpaid — settle up/ })).toBeNull()
+	})
+
 	it('never renders the fold for non-admins', () => {
 		render(
 			<GameDetailView
